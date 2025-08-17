@@ -4,6 +4,11 @@
 
 # TrailSync
 
+[![Build APK](https://github.com/monteslu/TrailSync/actions/workflows/build.yml/badge.svg)](https://github.com/monteslu/TrailSync/actions/workflows/build.yml)
+[![Release APK](https://github.com/monteslu/TrailSync/actions/workflows/release.yml/badge.svg)](https://github.com/monteslu/TrailSync/actions/workflows/release.yml)
+[![Latest Release](https://img.shields.io/github/v/release/monteslu/TrailSync)](https://github.com/monteslu/TrailSync/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/monteslu/TrailSync/total)](https://github.com/monteslu/TrailSync/releases)
+
 **Synchronize GoPro video recordings with smartphone sensor metadata at 10Hz precision**
 
 TrailSync is an Android app that records comprehensive metadata (GPS, weather, device sensors) while your GoPro captures video, enabling precise video-to-data synchronization for outdoor activities, sports analysis, and adventure documentation.
@@ -130,11 +135,26 @@ TrailSync is an Android app that records comprehensive metadata (GPS, weather, d
 
 ## 🚀 Getting Started
 
-### Installation
+### 📱 Easy Installation (Recommended)
+
+**Download and sideload the latest APK:**
+
+1. **Go to [Releases](https://github.com/monteslu/TrailSync/releases)**
+2. **Download** the latest `TrailSync-vX.X.X.apk` file
+3. **Enable Unknown Sources** on your Android device:
+   - Go to Settings → Security → Install unknown apps
+   - Enable for your browser or file manager
+4. **Install the APK** by tapping the downloaded file
+5. **Grant Permissions** when prompted (Location, Bluetooth, Storage)
+
+### 🛠️ Developer Installation
+
+**Build from source:**
+
 1. **Enable Developer Options** on your Android device
 2. **Clone Repository**:
    ```bash
-   git clone https://github.com/your-username/TrailSync.git
+   git clone https://github.com/monteslu/TrailSync.git
    cd TrailSync
    ```
 3. **Build & Install**:
@@ -142,6 +162,10 @@ TrailSync is an Android app that records comprehensive metadata (GPS, weather, d
    ./gradlew assembleDebug
    adb install app/build/outputs/apk/debug/app-debug.apk
    ```
+
+### 🔄 Automatic Updates
+
+New versions are automatically built and released when updates are pushed. Check the [Releases page](https://github.com/monteslu/TrailSync/releases) for the latest features and improvements.
 
 ### First Use
 1. **Grant Permissions**: Location, Bluetooth, Storage when prompted
@@ -244,9 +268,9 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## 📞 Support
 
-- **Issues**: [GitHub Issues](https://github.com/your-username/TrailSync/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/your-username/TrailSync/discussions)
-- **Documentation**: [Wiki](https://github.com/your-username/TrailSync/wiki)
+- **Issues**: [GitHub Issues](https://github.com/monteslu/TrailSync/issues)
+- **Discussions**: [GitHub Discussions](https://github.com/monteslu/TrailSync/discussions)
+- **Documentation**: [Wiki](https://github.com/monteslu/TrailSync/wiki)
 
 ---
 
