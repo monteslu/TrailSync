@@ -36,12 +36,15 @@ import com.monteslu.trailsync.data.Session
 @Composable
 fun MainScreen(
     viewModel: MainViewModel,
+    onCreateSession: (String) -> Unit,
     onStartRecording: (String) -> Unit,
     onLoadSession: (Session) -> Unit,
     onStartLoadedSession: () -> Unit,
+    onStartRecordingWithCurrentSession: () -> Unit,
     onStopRecording: () -> Unit,
     onPauseRecording: () -> Unit,
-    onResumeRecording: () -> Unit
+    onResumeRecording: () -> Unit,
+    onCloseSession: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val sessions by viewModel.sessions.collectAsState()
@@ -187,27 +190,35 @@ fun MainScreen(
             // Recording Controls
             RecordingControlsCard(
                 uiState = uiState,
-                onStartRecording = { 
+                onCreateSession = { 
+                    showSessionDialog = true
+                },
+                onStartRecordingWithCurrentSession = {
                     if (uiState.isLoadedSession && uiState.currentSessionId != null) {
-                        // Start recording with loaded session directly
+                        // Start recording with loaded session
                         onStartLoadedSession()
                         viewModel.onStartLoadedSession()
                     } else {
-                        // Show dialog for new session
-                        showSessionDialog = true
+                        // Start recording with current created session
+                        onStartRecordingWithCurrentSession()
+                        viewModel.onStartRecordingWithCurrentSession()
                     }
                 },
                 onStopRecording = {
-                    onStopRecording()
                     viewModel.onStopRecording()
+                    onStopRecording()  // Also call the service
                 },
                 onPauseRecording = {
-                    onPauseRecording()
                     viewModel.onPauseRecording()
+                    onPauseRecording()  // Also call the service
                 },
                 onResumeRecording = {
-                    onResumeRecording()
                     viewModel.onResumeRecording()
+                    onResumeRecording()  // Also call the service
+                },
+                onCloseSession = {
+                    viewModel.onCloseSession()
+                    onCloseSession()
                 }
             )
             
@@ -238,13 +249,15 @@ fun MainScreen(
                 }
             }
         }
+        }
+    }
     }
     
     // Session Name Dialog
     if (showSessionDialog) {
         AlertDialog(
             onDismissRequest = { showSessionDialog = false },
-            title = { Text("New Recording Session") },
+            title = { Text("Create New Session") },
             text = {
                 OutlinedTextField(
                     value = sessionNameInput,
@@ -259,13 +272,13 @@ fun MainScreen(
                         val sessionName = sessionNameInput.ifBlank { 
                             generateSessionName(uiState.addressData.city)
                         }
-                        viewModel.onStartRecording(sessionName)
-                        onStartRecording(sessionName)
+                        viewModel.onCreateSession(sessionName)
+                        onCreateSession(sessionName)
                         showSessionDialog = false
                         sessionNameInput = ""
                     }
                 ) {
-                    Text("Start Recording")
+                    Text("Create Session")
                 }
             },
             dismissButton = {
@@ -276,8 +289,6 @@ fun MainScreen(
                 }
             }
         )
-            }
-        }
     }
     
     // Settings Screen Overlay
@@ -456,123 +467,80 @@ fun GoProStatusCard(
         Column(
             modifier = Modifier.padding(16.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Default.Phone,
-                    contentDescription = "GoPro",
-                    tint = if (uiState.goProConnectionState.isConnected) 
-                        MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "GoPro Status",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                if (!uiState.goProConnectionState.isConnected) {
-                    Button(
-                        onClick = onConnect
-                    ) {
-                        Text("Connect")
+            when {
+                uiState.goProConnectionState.isConnected -> {
+                    Column {
+                        // Header: GoPro Status <status>
+                        Text(
+                            "GoPro Connected",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        
+                        Spacer(modifier = Modifier.height(4.dp))
+                        
+                        // Second line: Connected <device name> <battery %>
+                        Row {
+                            Text("Connected", color = MaterialTheme.colorScheme.primary)
+                            uiState.goProConnectionState.deviceName?.let { name ->
+                                Text(" $name")
+                            }
+                            uiState.goProConnectionState.batteryLevel?.let { battery ->
+                                Text(" $battery%")
+                            }
+                        }
+                    }
+                }
+                uiState.goProConnectionState.isConnecting -> {
+                    Row {
+                        Text(
+                            "GoPro Status: Connecting...",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                    }
+                }
+                uiState.goProConnectionState.isScanning -> {
+                    Row {
+                        Text(
+                            "GoPro Status: Scanning...",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                    }
+                }
+                else -> {
+                    Row {
+                        Text(
+                            "GoPro Status: Not Connected",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        Button(onClick = onConnect) {
+                            Text("Connect")
+                        }
                     }
                 }
             }
             
-            Spacer(modifier = Modifier.height(8.dp))
-            
-            when {
-                uiState.goProConnectionState.isConnected -> {
-                    Column {
-                        // Header row with device name
-                        Row {
-                            Text("Connected", color = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            uiState.goProConnectionState.deviceName?.let { name ->
-                                Text(name, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                        
-                        Spacer(modifier = Modifier.height(4.dp))
-                        
-                        // Main status row
-                        Row {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    if (uiState.goProConnectionState.isRecording) "Recording" else "Standby",
-                                    color = if (uiState.goProConnectionState.isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline
-                                )
-                                uiState.goProConnectionState.batteryLevel?.let { battery ->
-                                    Text("$battery%", fontSize = 12.sp)
-                                }
-                            }
-                            
-                            Column(modifier = Modifier.weight(1f)) {
-                                // Recording duration or remaining time
-                                when {
-                                    uiState.goProConnectionState.isRecording && uiState.goProConnectionState.videoDurationSeconds != null -> {
-                                        val duration = uiState.goProConnectionState.videoDurationSeconds
-                                        val mins = duration / 60
-                                        val secs = duration % 60
-                                        Text("${mins}:${secs.toString().padStart(2, '0')}", fontSize = 12.sp)
-                                        
-                                        // Show estimated file size while recording
-                                        uiState.goProConnectionState.estimatedFileSizeMB?.let { sizeMB ->
-                                            if (sizeMB >= 1024) {
-                                                val sizeGB = sizeMB / 1024.0
-                                                Text("${String.format("%.1f", sizeGB)}GB", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
-                                            } else {
-                                                Text("${sizeMB}MB", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
-                                            }
-                                        }
-                                    }
-                                    uiState.goProConnectionState.remainingTimeSeconds != null -> {
-                                        val remaining = uiState.goProConnectionState.remainingTimeSeconds
-                                        val mins = remaining / 60
-                                        Text("${mins}m left", fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
-                                        
-                                        // SD card space when not recording
-                                        uiState.goProConnectionState.sdSpaceKB?.let { spaceKB ->
-                                            val spaceGB = spaceKB / 1024 / 1024
-                                            if (spaceGB < 1) {
-                                                Text("${spaceKB / 1024}MB", fontSize = 11.sp, 
-                                                     color = if (spaceKB < 1024 * 100) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline)
-                                            } else {
-                                                Text("${spaceGB}GB", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        
-                        // Warning indicators
-                        uiState.goProConnectionState.tooCold?.let { cold ->
-                            if (cold) {
-                                Text("⚠️ Too Cold", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-                            }
-                        }
+            // Warning indicators (only when connected)
+            if (uiState.goProConnectionState.isConnected) {
+                uiState.goProConnectionState.tooCold?.let { cold ->
+                    if (cold) {
+                        Text("⚠️ Too Cold", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                     }
-                }
-                uiState.goProConnectionState.isScanning -> {
-                    Text("Scanning for GoPro...", color = MaterialTheme.colorScheme.primary)
-                    LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                    )
-                }
-                uiState.goProConnectionState.isConnecting -> {
-                    Text("Connecting...", color = MaterialTheme.colorScheme.primary)
-                    uiState.goProConnectionState.deviceName?.let { name ->
-                        Text("to $name", fontSize = 12.sp)
-                    }
-                }
-                else -> {
-                    Text("Disconnected", color = MaterialTheme.colorScheme.error)
-                    uiState.goProConnectionState.errorMessage?.let { error ->
-                        Text(error, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-                    } ?: Text("Press Connect to search", fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
                 }
             }
         }
@@ -591,33 +559,27 @@ fun SensorDataCard(uiState: MainUiState) {
         Column(
             modifier = Modifier.padding(16.dp)
         ) {
-            Row {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("GPS", fontWeight = FontWeight.Medium)
-                    if (uiState.locationData.latitude != 0.0) {
-                        Text("${String.format("%.6f", uiState.locationData.latitude)}", fontSize = 12.sp)
+            Column {
+                // First line: globe emoji <lat> <lon> <uncertainty distance>
+                if (uiState.locationData.latitude != 0.0) {
+                    Row {
+                        Text("🌍 ", fontSize = 12.sp)
+                        Text("${String.format("%.6f", uiState.locationData.latitude)} ", fontSize = 12.sp)
                         Text("${String.format("%.6f", uiState.locationData.longitude)}", fontSize = 12.sp)
                         uiState.locationData.accuracy?.let { acc ->
                             if (useImperial) {
-                                Text("±${String.format("%.1f", acc * 3.28084)}ft", fontSize = 12.sp)
+                                Text(" ±${String.format("%.1f", acc * 3.28084)}ft", fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
                             } else {
-                                Text("±${String.format("%.1f", acc)}m", fontSize = 12.sp)
+                                Text(" ±${String.format("%.1f", acc)}m", fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
                             }
                         }
-                        uiState.locationData.altitude?.let { alt ->
-                            if (useImperial) {
-                                Text("${String.format("%.0f", alt * 3.28084)}ft", fontSize = 12.sp)
-                            } else {
-                                Text("${String.format("%.0f", alt)}m", fontSize = 12.sp)
-                            }
-                        }
-                    } else {
-                        Text("No GPS signal", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                     }
+                } else {
+                    Text("🌍 No GPS signal", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                 }
                 
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Speed", fontWeight = FontWeight.Medium)
+                // Second line: Speed
+                Row {
                     uiState.locationData.speed?.let { speed ->
                         if (useImperial) {
                             Text("${String.format("%.1f", speed * 2.237)} mph", fontSize = 12.sp)
@@ -626,22 +588,33 @@ fun SensorDataCard(uiState: MainUiState) {
                         }
                     } ?: run {
                         if (useImperial) {
-                            Text("0.0 mph", fontSize = 12.sp)
+                            Text("0.0 mph", fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
                         } else {
-                            Text("0.0 km/h", fontSize = 12.sp)
+                            Text("0.0 km/h", fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
                         }
+                    }
+                    
+                    // Add altitude on same line if available
+                    uiState.locationData.altitude?.let { alt ->
+                        Text(
+                            if (useImperial) {
+                                " • ${String.format("%.0f", alt * 3.28084)}ft"
+                            } else {
+                                " • ${String.format("%.0f", alt)}m"
+                            },
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
                     }
                 }
                 
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Frames", fontWeight = FontWeight.Medium)
-                    
-                    // Force display the frame count regardless of session
-                    Text("${uiState.frameCount}", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    
-                    // Show duration based on frame count  
-                    Text(formatDuration(uiState.frameCount), fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary)
+                // Third line: Frames <frame count> <calculated duration>
+                Row {
+                    Text("Frames: ", fontSize = 12.sp)
+                    Text("${uiState.frameCount}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(" ${formatDuration(uiState.frameCount)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.secondary)
                 }
+                
             }
             
             Spacer(modifier = Modifier.height(8.dp))
@@ -694,10 +667,12 @@ fun SensorDataCard(uiState: MainUiState) {
 @Composable
 fun RecordingControlsCard(
     uiState: MainUiState,
-    onStartRecording: () -> Unit,
+    onCreateSession: () -> Unit,
+    onStartRecordingWithCurrentSession: () -> Unit,
     onStopRecording: () -> Unit,
     onPauseRecording: () -> Unit,
-    onResumeRecording: () -> Unit
+    onResumeRecording: () -> Unit,
+    onCloseSession: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth()
@@ -706,52 +681,124 @@ fun RecordingControlsCard(
             modifier = Modifier.padding(16.dp)
         ) {
             
-            if (!uiState.isRecording) {
-                // Show current session status if loaded
-                if (uiState.isLoadedSession && uiState.currentSessionName != null) {
-                    Text(
-                        text = "Loaded: ${uiState.currentSessionName}",
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                }
-                
-                Button(
-                    onClick = onStartRecording,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (uiState.isLoadedSession) 
-                            MaterialTheme.colorScheme.secondary 
-                        else 
-                            MaterialTheme.colorScheme.primary
-                    )
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = "Start")
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        if (uiState.isLoadedSession) 
-                            "Continue Recording" 
-                        else 
-                            "Start Recording"
-                    )
-                }
-            } else {
-                uiState.currentSessionName?.let { name ->
-                    val sessionText = if (uiState.isLoadedSession) {
-                        "Recording: $name (loaded session)"
-                    } else {
-                        "Recording: $name"
+            when {
+                // No session created - show "Create Session" button
+                !uiState.hasActiveSession -> {
+                    Button(
+                        onClick = onCreateSession,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Create")
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Create Session")
                     }
-                    Text(sessionText, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.error)
-                    Spacer(modifier = Modifier.height(8.dp))
                 }
                 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (uiState.isPaused) {
+                // Session created but not recording - show session info and Start button
+                uiState.hasActiveSession && !uiState.isRecording && !uiState.isPaused -> {
+                    uiState.currentSessionName?.let { name ->
+                        val sessionText = if (uiState.isLoadedSession) {
+                            "Loaded: $name"
+                        } else {
+                            "Created: $name"
+                        }
+                        Text(
+                            text = sessionText,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onStartRecordingWithCurrentSession,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = "Start")
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Start")
+                        }
+                        
+                        Button(
+                            onClick = onCloseSession,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close")
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Close")
+                        }
+                    }
+                }
+                
+                // Currently recording - show recording info and Pause/Close buttons
+                uiState.isRecording -> {
+                    uiState.currentSessionName?.let { name ->
+                        Text(
+                            text = name,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Recording • ${uiState.frameCount} frames",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onStopRecording,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary)
+                        ) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "Pause")
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Pause")
+                        }
+                        
+                        Button(
+                            onClick = onCloseSession,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close")
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Close")
+                        }
+                    }
+                }
+                
+                // Session paused - show paused info and Resume/Close buttons
+                uiState.isPaused -> {
+                    uiState.currentSessionName?.let { name ->
+                        Text(
+                            text = name,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Paused • ${uiState.frameCount} frames",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Button(
                             onClick = onResumeRecording,
                             modifier = Modifier.weight(1f),
@@ -761,26 +808,16 @@ fun RecordingControlsCard(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Resume")
                         }
-                    } else {
+                        
                         Button(
-                            onClick = onPauseRecording,
+                            onClick = onCloseSession,
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary)
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                         ) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "Pause")
+                            Icon(Icons.Default.Close, contentDescription = "Close")
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Pause")
+                            Text("Close")
                         }
-                    }
-                    
-                    Button(
-                        onClick = onStopRecording,
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                    ) {
-                        Icon(Icons.Default.Close, contentDescription = "Stop")
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Stop")
                     }
                 }
             }
@@ -1071,6 +1108,7 @@ fun SettingsScreen(
         }
     }
 }
+
 @Composable
 fun MenuOption(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -1105,12 +1143,12 @@ fun MenuOption(
             )
         }
         Icon(
-            Icons.Default.Add, // Right arrow placeholder
+            Icons.Default.Add,
             contentDescription = "Navigate",
             tint = MaterialTheme.colorScheme.outline,
             modifier = Modifier
                 .size(16.dp)
-                .rotate(-90f) // Rotate to make right arrow
+                .rotate(-90f)
         )
     }
 }

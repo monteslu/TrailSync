@@ -51,12 +51,15 @@ class TrailSyncService : Service() {
         private const val CHANNEL_ID = "trailsync_channel"
         private const val METADATA_COLLECTION_INTERVAL = 100L // 100ms = 10Hz
         
+        const val ACTION_CREATE_SESSION = "CREATE_SESSION"
         const val ACTION_START_RECORDING = "START_RECORDING"
+        const val ACTION_START_CURRENT_SESSION = "START_CURRENT_SESSION"
         const val ACTION_LOAD_SESSION = "LOAD_SESSION"
         const val ACTION_START_LOADED_SESSION = "START_LOADED_SESSION"
         const val ACTION_STOP_RECORDING = "STOP_RECORDING"
         const val ACTION_PAUSE_RECORDING = "PAUSE_RECORDING"
         const val ACTION_RESUME_RECORDING = "RESUME_RECORDING"
+        const val ACTION_CLOSE_SESSION = "CLOSE_SESSION"
         const val ACTION_NOTIFICATION_PAUSE = "NOTIFICATION_PAUSE"
         const val ACTION_NOTIFICATION_RESUME = "NOTIFICATION_RESUME"
         const val ACTION_NOTIFICATION_STOP = "NOTIFICATION_STOP"
@@ -84,9 +87,16 @@ class TrailSyncService : Service() {
         Log.d(TAG, "onStartCommand received action: $action")
         
         when (action) {
+            ACTION_CREATE_SESSION -> {
+                val sessionName = intent.getStringExtra(EXTRA_SESSION_NAME) ?: "New Session"
+                createSession(sessionName)
+            }
             ACTION_START_RECORDING -> {
                 val sessionName = intent.getStringExtra(EXTRA_SESSION_NAME) ?: "Recording Session"
                 startRecording(sessionName)
+            }
+            ACTION_START_CURRENT_SESSION -> {
+                startCurrentSessionRecording()
             }
             ACTION_LOAD_SESSION -> {
                 val sessionId = intent.getStringExtra(EXTRA_SESSION_ID)
@@ -99,8 +109,8 @@ class TrailSyncService : Service() {
                 startLoadedSessionRecording()
             }
             ACTION_STOP_RECORDING -> {
-                Log.d(TAG, "Stop recording from app")
-                stopRecording()
+                Log.d(TAG, "Pause recording from app")
+                pauseRecording() // Changed from stopRecording to pauseRecording
             }
             ACTION_PAUSE_RECORDING -> {
                 Log.d(TAG, "Pause recording from app")
@@ -109,6 +119,10 @@ class TrailSyncService : Service() {
             ACTION_RESUME_RECORDING -> {
                 Log.d(TAG, "Resume recording from app")
                 resumeRecording()
+            }
+            ACTION_CLOSE_SESSION -> {
+                Log.d(TAG, "Close session from app")
+                closeSession()
             }
             ACTION_NOTIFICATION_PAUSE -> {
                 Log.d(TAG, "Pause recording from notification")
@@ -127,8 +141,8 @@ class TrailSyncService : Service() {
                 Log.d(TAG, "Sent ACTION_RESUMED broadcast")
             }
             ACTION_NOTIFICATION_STOP -> {
-                Log.d(TAG, "Stop recording from notification")
-                stopRecording()
+                Log.d(TAG, "Close session from notification")
+                closeSession()
                 // Broadcast state change to UI
                 val stopIntent = Intent("com.monteslu.trailsync.ACTION_STOPPED")
                 sendBroadcast(stopIntent)
@@ -282,6 +296,84 @@ class TrailSyncService : Service() {
         }
     }
     
+    private fun createSession(name: String) {
+        sessionName = name
+        // Start foreground immediately when creating session
+        val notification = createNotification("Session created: $sessionName (ready to record)")
+        startForeground(NOTIFICATION_ID, notification)
+        
+        serviceScope.launch {
+            try {
+                // Create new session but don't start recording
+                val deviceInfo = getDeviceInfo()
+                currentSessionId = repository.createNewSession(
+                    sessionName,
+                    deviceInfo.first,
+                    deviceInfo.second
+                )
+                
+                Log.d(TAG, "Created new session: $currentSessionId with name: $sessionName")
+                
+                // Save current session ID so UI can sync
+                saveCurrentSessionId(currentSessionId)
+                frameCount = 0
+                saveCurrentFrameCount(frameCount)
+                
+                // Start sensor collection and GoPro scanning but don't start recording yet
+                withContext(Dispatchers.Main) {
+                    sensorManager.startSensorCollection()
+                }
+                goProManager.startScanning()
+                
+                // Update notification
+                updateNotification("Session ready: $sessionName")
+                
+            } catch (e: Exception) {
+                Log.e(TAG, "Error creating session", e)
+                updateNotification("Error creating session")
+            }
+        }
+    }
+    
+    private fun startCurrentSessionRecording() {
+        if (isRecording || currentSessionId == null) return
+        
+        serviceScope.launch {
+            try {
+                isRecording = true
+                isPaused = false
+                
+                // Acquire wake lock to keep recording in background
+                if (wakeLock?.isHeld != true) {
+                    acquireWakeLock()
+                }
+                
+                Log.d(TAG, "Started recording with current session: $currentSessionId")
+                
+                // Update notification first to ensure foreground
+                updateDetailedNotification()
+                
+                // Start metadata collection
+                startMetadataCollection()
+                
+                // Start notification updates
+                startNotificationUpdates()
+                
+                // Start GoPro recording when connected (launch separately to avoid blocking)
+                launch {
+                    goProManager.connectionState.collect { connectionState ->
+                        if (connectionState.isConnected && !connectionState.isRecording) {
+                            goProManager.startRecording()
+                        }
+                    }
+                }
+                
+            } catch (e: Exception) {
+                Log.e(TAG, "Error starting current session recording", e)
+            }
+        }
+    }
+    
     private fun startLoadedSessionRecording() {
         if (isRecording || currentSessionId == null) return
         
@@ -321,6 +413,62 @@ class TrailSyncService : Service() {
                 
             } catch (e: Exception) {
                 Log.e(TAG, "Error starting loaded session recording", e)
+            }
+        }
+    }
+    
+    private fun closeSession() {
+        serviceScope.launch {
+            try {
+                isRecording = false
+                isPaused = false
+                notificationUpdateJob?.cancel()
+                
+                // Stop session FIRST (record end time while we still have session ID)
+                currentSessionId?.let { sessionId ->
+                    repository.stopSession(sessionId)
+                }
+                
+                // Stop GoPro recording
+                if (goProManager.connectionState.value.isConnected) {
+                    goProManager.stopRecording()
+                }
+                
+                // Stop data collection and wait for any pending inserts
+                sensorManager.stopSensorCollection()
+                metadataCollectionJob?.cancel()
+                metadataCollectionJob?.join() // Wait for collection to finish
+                
+                // Now clear current session (unload it)
+                currentSessionId = null
+                sessionName = ""
+                frameCount = 0
+                
+                // Clear saved session ID and frame count
+                saveCurrentSessionId(null)
+                saveCurrentFrameCount(0)
+                
+                // Update notification
+                updateNotification("Session completed")
+                
+                // Release wake lock
+                wakeLock?.let {
+                    if (it.isHeld) {
+                        it.release()
+                    }
+                }
+                
+                // Stop foreground service after a delay
+                serviceScope.launch {
+                    delay(5000) // Show completion message for 5 seconds
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+                
+                Log.d(TAG, "Closed session")
+                
+            } catch (e: Exception) {
+                Log.e(TAG, "Error closing session", e)
             }
         }
     }
@@ -498,10 +646,10 @@ class TrailSyncService : Service() {
                     locationUpdateReason = data.address.updateReason,
                     
                     // GoPro data
-                    goProFilename = data.goPro.currentFilename,
+                    goProFilename = null,  // Can't read filename from Hero 13
                     goProSyncOffset = syncOffset,
                     goProBattery = data.goPro.batteryLevel,
-                    goProRecording = data.goPro.isRecording,
+                    goProRecording = null,  // Can't reliably read recording state from Hero 13
                     goProTimestamp = currentTime
                 )
                 

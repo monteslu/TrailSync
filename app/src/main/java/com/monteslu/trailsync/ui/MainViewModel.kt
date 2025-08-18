@@ -126,13 +126,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
     
+    fun onCreateSession(sessionName: String) {
+        android.util.Log.d("MainViewModel", "onCreateSession called with sessionName: $sessionName")
+        // Create session but don't start recording yet
+        _uiState.value = _uiState.value.copy(
+            isRecording = false,
+            isPaused = false,
+            currentSessionName = sessionName,
+            currentSessionId = null,
+            isLoadedSession = false,
+            hasActiveSession = true,
+            frameCount = 0
+        )
+        
+        // Create session via service but don't start recording
+        // This will be handled by the service when it receives the CREATE_SESSION action
+    }
+    
     fun onStartRecording(sessionName: String) {
         android.util.Log.d("MainViewModel", "onStartRecording called with sessionName: $sessionName")
         _uiState.value = _uiState.value.copy(
             isRecording = true,
+            isPaused = false,
             currentSessionName = sessionName,
             currentSessionId = null,
             isLoadedSession = false,
+            hasActiveSession = true,
             frameCount = 0
         )
         startFrameCountUpdates()
@@ -158,13 +177,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     
     fun onStopRecording() {
+        // Just pause recording, don't close session
         _uiState.value = _uiState.value.copy(
             isRecording = false,
-            isPaused = false,
-            currentSessionName = null,
-            currentSessionId = null,
-            isLoadedSession = false,
-            frameCount = 0
+            isPaused = true
         )
         stopFrameCountUpdates()
         
@@ -178,7 +194,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         
-        // Refresh sessions to show updated completion status and frame count
+        // Refresh sessions to show updated pause status and frame count
+        refreshSessionsAndFrameCounts()
+    }
+    
+    fun onCloseSession() {
+        android.util.Log.d("MainViewModel", "onCloseSession called")
+        _uiState.value = _uiState.value.copy(
+            isRecording = false,
+            isPaused = false,
+            currentSessionName = null,
+            currentSessionId = null,
+            isLoadedSession = false,
+            hasActiveSession = false,
+            frameCount = 0
+        )
+        stopFrameCountUpdates()
+        
+        // Refresh sessions to show completed session
         refreshSessionsAndFrameCounts()
     }
     
@@ -204,6 +237,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     
     fun onResumeRecording() {
         _uiState.value = _uiState.value.copy(
+            isRecording = true,
             isPaused = false
         )
         startFrameCountUpdates()
@@ -284,7 +318,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isPaused = false,
             currentSessionName = session.sessionName,
             currentSessionId = session.sessionId,
-            isLoadedSession = true
+            isLoadedSession = true,
+            hasActiveSession = true
         )
         android.util.Log.d("MainViewModel", "Session loaded in UI state: isLoadedSession=${_uiState.value.isLoadedSession}")
         
@@ -309,6 +344,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         startFrameCountUpdates()
         startServiceStatusPolling()
+    }
+    
+    fun onStartRecordingWithCurrentSession() {
+        android.util.Log.d("MainViewModel", "onStartRecordingWithCurrentSession called")
+        _uiState.value = _uiState.value.copy(
+            isRecording = true,
+            isPaused = false
+        )
+        startFrameCountUpdates()
+        startServiceStatusPolling()
+        
+        // Send start recording command to GoPro
+        viewModelScope.launch {
+            try {
+                val success = goProManager.startRecording()
+                android.util.Log.d("MainViewModel", "GoPro start recording: $success")
+            } catch (e: Exception) {
+                android.util.Log.e("MainViewModel", "Failed to start GoPro recording", e)
+            }
+        }
     }
     
     fun updateSessionIdForRecording(sessionId: String) {
@@ -642,6 +697,7 @@ data class MainUiState(
     val currentSessionName: String? = null,
     val currentSessionId: String? = null,
     val isLoadedSession: Boolean = false,
+    val hasActiveSession: Boolean = false, // Session created but not necessarily recording
     val frameCount: Int = 0,
     val goProConnectionState: GoProConnectionState = GoProConnectionState(),
     val locationData: LocationData = LocationData(),

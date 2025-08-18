@@ -45,8 +45,8 @@ class MainActivity : ComponentActivity() {
                     viewModel.onResumeRecording()
                 }
                 "com.monteslu.trailsync.ACTION_STOPPED" -> {
-                    android.util.Log.d("MainActivity", "Calling viewModel.onStopRecording()")
-                    viewModel.onStopRecording()
+                    android.util.Log.d("MainActivity", "Calling viewModel.onCloseSession()")
+                    viewModel.onCloseSession()
                 }
             }
         }
@@ -121,6 +121,9 @@ class MainActivity : ComponentActivity() {
                 ) {
                     MainScreen(
                         viewModel = viewModel,
+                        onCreateSession = { sessionName ->
+                            createSessionService(sessionName)
+                        },
                         onStartRecording = { sessionName ->
                             startRecordingService(sessionName)
                         },
@@ -130,6 +133,9 @@ class MainActivity : ComponentActivity() {
                         onStartLoadedSession = {
                             startLoadedSessionService()
                         },
+                        onStartRecordingWithCurrentSession = {
+                            startRecordingWithCurrentSessionService()
+                        },
                         onStopRecording = {
                             stopRecordingService()
                         },
@@ -138,6 +144,9 @@ class MainActivity : ComponentActivity() {
                         },
                         onResumeRecording = {
                             resumeRecordingService()
+                        },
+                        onCloseSession = {
+                            closeSessionService()
                         }
                     )
                 }
@@ -198,6 +207,28 @@ class MainActivity : ComponentActivity() {
     private fun startLoadedSessionService() {
         val intent = Intent(this, TrailSyncService::class.java).apply {
             action = TrailSyncService.ACTION_START_LOADED_SESSION
+        }
+        startService(intent)
+    }
+    
+    private fun createSessionService(sessionName: String) {
+        val intent = Intent(this, TrailSyncService::class.java).apply {
+            action = TrailSyncService.ACTION_CREATE_SESSION
+            putExtra(TrailSyncService.EXTRA_SESSION_NAME, sessionName)
+        }
+        startForegroundService(intent)
+    }
+    
+    private fun startRecordingWithCurrentSessionService() {
+        val intent = Intent(this, TrailSyncService::class.java).apply {
+            action = TrailSyncService.ACTION_START_CURRENT_SESSION
+        }
+        startService(intent)
+    }
+    
+    private fun closeSessionService() {
+        val intent = Intent(this, TrailSyncService::class.java).apply {
+            action = TrailSyncService.ACTION_CLOSE_SESSION
         }
         startService(intent)
     }

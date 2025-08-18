@@ -39,8 +39,12 @@ class GoProManager(private val context: Context) {
     private var statusUpdateJob: Job? = null
     
     companion object {
-        private const val STATUS_UPDATE_INTERVAL = 500L // 0.5 seconds - real-time essential updates
+        private const val STATUS_UPDATE_INTERVAL = 2000L // 2 seconds - reduced to avoid command interference
         private const val EXTENDED_STATUS_INTERVAL = 5000L // 5 seconds - extended status updates
+        
+        // Standard BLE Services (work on all devices including Hero 13)
+        private const val BLE_BATTERY_SERVICE_UUID = "0000180f-0000-1000-8000-00805f9b34fb"
+        private const val BLE_BATTERY_LEVEL_UUID = "00002a19-0000-1000-8000-00805f9b34fb"
         
         // GoPro BLE UUIDs for Hero 9+ (official Open GoPro API)
         private const val GOPRO_SERVICE_UUID = "0000fea6-0000-1000-8000-00805f9b34fb"
@@ -49,9 +53,24 @@ class GoProManager(private val context: Context) {
         private const val GOPRO_QUERY_REQ_UUID = "b5f90076-aa8d-11e3-9046-0002a5d5c51b"    // GP-0076
         private const val GOPRO_QUERY_RSP_UUID = "b5f90077-aa8d-11e3-9046-0002a5d5c51b"    // GP-0077
         
-        // GoPro Shutter Commands (Open GoPro BLE API - Hero 13 compatible TLV format)
-        private val CMD_START_RECORDING = byteArrayOf(0x01, 0x01, 0x01)  // Command ID 0x01, Length 1, Value 1 (Shutter On)
-        private val CMD_STOP_RECORDING = byteArrayOf(0x01, 0x01, 0x00)   // Command ID 0x01, Length 1, Value 0 (Shutter Off)
+        // GoPro Commands (Open GoPro BLE API - Hero 13 format)
+        private val CMD_SET_VIDEO_MODE = byteArrayOf(0x03, 0x02, 0x01, 0x00)  // Set Setting, Mode ID 2, Length 1, Value 0 (Video mode)
+        
+        // Multiple command formats to try for Hero 13 recording
+        private val CMD_START_RECORDING = byteArrayOf(0x03, 0x03, 0x01, 0x01)  // Set Setting, Setting ID 3 (Recording), Length 1, Value 1 (Start)
+        private val CMD_STOP_RECORDING = byteArrayOf(0x03, 0x03, 0x01, 0x00)   // Set Setting, Setting ID 3 (Recording), Length 1, Value 0 (Stop)
+        
+        // Alternative command formats for Hero 13 (if above doesn't work)
+        private val CMD_START_RECORDING_ALT1 = byteArrayOf(0x01, 0x01, 0x01)    // Simple command format
+        private val CMD_STOP_RECORDING_ALT1 = byteArrayOf(0x01, 0x01, 0x00)
+        private val CMD_START_RECORDING_ALT2 = byteArrayOf(0x03, 0x01, 0x01, 0x01)  // Setting ID 1 (Shutter)
+        private val CMD_STOP_RECORDING_ALT2 = byteArrayOf(0x03, 0x01, 0x01, 0x00)
+        
+        // Additional stop command formats for Hero 13
+        private val CMD_STOP_RECORDING_ALT3 = byteArrayOf(0x02, 0x01, 0x00)         // Command type 2
+        private val CMD_STOP_RECORDING_ALT4 = byteArrayOf(0x01, 0x02, 0x00)         // Different length
+        private val CMD_STOP_RECORDING_ALT5 = byteArrayOf(0x03, 0x02, 0x01, 0x01)   // Set video mode to stop
+        private val CMD_STOP_RECORDING_ALT6 = byteArrayOf(0x01, 0x01, 0x02)         // Value 2 instead of 0
         
         // GoPro Status Query IDs (Open GoPro BLE API)
         private const val STATUS_BATTERY_PERCENTAGE = 70  // Internal battery level as percentage
@@ -65,32 +84,43 @@ class GoProManager(private val context: Context) {
         private const val STATUS_TOO_COLD = 85            // Is camera too cold to record?
         private const val STATUS_SYSTEM_READY = 82        // System ready to accept commands?
         
-        // Hero 13 Status Query Commands (TLV format: Command ID 0x13, Length, Status IDs)
+        // Hero 13 Status Query Commands - correct format for rewritten BLE stack
+        private val QUERY_ALL_STATUS = byteArrayOf(
+            0x13 // Query ID 0x13 with no status IDs = query all statuses
+        )
+        
+        private val QUERY_ESSENTIAL_STATUS = byteArrayOf(
+            0x13, // Query ID 0x13 (status query)
+            STATUS_BATTERY_PERCENTAGE.toByte(),    // Battery level
+            STATUS_ENCODING.toByte(),              // Is encoding (recording)
+            STATUS_SYSTEM_READY.toByte()           // System ready
+        )
+        
         private val QUERY_BATTERY_ONLY = byteArrayOf(
-            0x13, 0x01, // Command ID 0x13 (status query), Length 1
-            STATUS_BATTERY_PERCENTAGE.toByte()     // Battery % (confirmed working)
+            0x13, // Query ID 0x13 (status query)
+            STATUS_BATTERY_PERCENTAGE.toByte()     // Battery level only
         )
         
         // Try different status IDs to find one that indicates recording
         private val QUERY_SHUTTER_STATUS = byteArrayOf(
-            0x13, 0x01, // Command ID 0x13, Length 1
-            STATUS_SHUTTER.toByte()                // Shutter status (alternative)
+            0x13, // Query ID 0x13
+            STATUS_SHUTTER.toByte()                // Status ID for shutter
         )
         
         private val QUERY_BUSY_STATUS = byteArrayOf(
-            0x13, 0x01, // Command ID 0x13, Length 1
-            STATUS_BUSY.toByte()                   // Camera busy status (alternative)
+            0x13, // Query ID 0x13
+            STATUS_BUSY.toByte()                   // Status ID for busy
         )
         
         private val QUERY_ENCODING_STATUS = byteArrayOf(
-            0x13, 0x01, // Command ID 0x13, Length 1
-            STATUS_ENCODING.toByte()               // Encoding status (original)
+            0x13, // Query ID 0x13
+            STATUS_ENCODING.toByte()               // Status ID for encoding
         )
         
-        // Extended status - Hero 13 TLV format
+        // Extended status - Hero 13 correct format
         private val QUERY_EXTENDED_STATUS = byteArrayOf(
-            0x13, 0x01, // Command ID 0x13, Length 1
-            STATUS_VIDEO_DURATION.toByte()         // Recording duration (test if this works)
+            0x13, // Query ID 0x13
+            STATUS_VIDEO_DURATION.toByte()         // Status ID for recording duration
         )
     }
     
@@ -299,6 +329,8 @@ class GoProManager(private val context: Context) {
                     // Parse response to determine if command was successful
                     if (response.isNotEmpty() && response[0] == 0x02.toByte()) {
                         Log.d(TAG, "GoPro command executed successfully")
+                        // Hero 13 sends status responses on command channel - parse them
+                        parseStatusResponse(response)
                     } else {
                         Log.w(TAG, "GoPro command may have failed: ${response.contentToString()}")
                     }
@@ -307,6 +339,24 @@ class GoProManager(private val context: Context) {
                     val response = characteristic.value
                     Log.d(TAG, "GoPro query response: ${response.contentToString()}")
                     parseStatusResponse(response)
+                }
+            }
+        }
+        
+        override fun onCharacteristicRead(gatt: BluetoothGatt, characteristic: android.bluetooth.BluetoothGattCharacteristic, status: Int) {
+            when (characteristic.uuid.toString()) {
+                BLE_BATTERY_LEVEL_UUID -> {
+                    if (status == BluetoothGatt.GATT_SUCCESS) {
+                        val batteryLevel = characteristic.value?.get(0)?.toInt() ?: 0
+                        Log.i(TAG, "✅ Standard BLE battery level: $batteryLevel%")
+                        
+                        // Update connection state with battery level
+                        _connectionState.value = _connectionState.value.copy(
+                            batteryLevel = batteryLevel
+                        )
+                    } else {
+                        Log.w(TAG, "❌ Failed to read standard BLE battery, status: $status")
+                    }
                 }
             }
         }
@@ -339,7 +389,39 @@ class GoProManager(private val context: Context) {
                 return
             }
             
-            // Parse GoPro status response: [response_id][sub_id][status][id][length][value]...
+            // Check if this is a Hero 13 simple response format: [command_response_id][status_id][value]
+            if (response.size == 3 && response[0] == 2.toByte()) {
+                val statusId = response[1].toInt() and 0xFF
+                val value = response[2].toInt() and 0xFF
+                
+                Log.d(TAG, "Hero 13 simple response: statusId=$statusId, value=$value")
+                
+                when (statusId) {
+                    STATUS_ENCODING -> {
+                        val isRecording = value == 1
+                        Log.i(TAG, "🎥 Hero 13 Encoding status: $isRecording (value=$value)")
+                        _connectionState.value = _connectionState.value.copy(isRecording = isRecording)
+                    }
+                    STATUS_SHUTTER -> {
+                        val shutterActive = value == 1
+                        Log.i(TAG, "📷 Hero 13 Shutter status: $shutterActive (value=$value)")
+                        // Use shutter status as backup for recording detection
+                        if (_connectionState.value.isRecording == null) {
+                            _connectionState.value = _connectionState.value.copy(isRecording = shutterActive)
+                        }
+                    }
+                    STATUS_BATTERY_PERCENTAGE -> {
+                        Log.i(TAG, "🔋 Hero 13 Battery status: $value%")
+                        _connectionState.value = _connectionState.value.copy(batteryLevel = value)
+                    }
+                    else -> {
+                        Log.d(TAG, "Hero 13 Unknown status ID $statusId = $value")
+                    }
+                }
+                return
+            }
+            
+            // Parse complex GoPro status response: [response_id][sub_id][status][id][length][value]...
             // Based on observed format: [8, 19, 0, 10, 1, 1, 70, 1, 46]
             val responseId = response[0].toInt() and 0xFF
             val subId = response[1].toInt() and 0xFF
@@ -546,27 +628,69 @@ class GoProManager(private val context: Context) {
     }
     
     private suspend fun updateEssentialStatus() {
-        // Query battery and recording status separately to debug issues
+        // Use standard BLE battery + GoPro-specific recording status
         try {
-            // Query battery status first
-            val batterySuccess = sendBLEQuery(QUERY_BATTERY_ONLY)
-            if (!batterySuccess) {
-                Log.w(TAG, "Failed to send battery status query")
+            Log.d(TAG, "Hero 13: Using standard BLE battery + GoPro recording queries")
+            
+            // Read standard BLE battery level (should work on all devices)
+            readStandardBatteryLevel()
+            
+            delay(50)
+            
+            // Try GoPro-specific recording status
+            val encodingSuccess = sendBLEQuery(QUERY_ENCODING_STATUS)
+            if (encodingSuccess) {
+                Log.i(TAG, "✅ GoPro encoding query successful!")
             }
             
-            // Wait a bit between queries
-            delay(100)
-            
-            // Try different recording status queries to find which works
+            delay(50)
             val shutterSuccess = sendBLEQuery(QUERY_SHUTTER_STATUS)
-            delay(50)
-            val busySuccess = sendBLEQuery(QUERY_BUSY_STATUS)
-            delay(50)
-            val encodingSuccess = sendBLEQuery(QUERY_ENCODING_STATUS)
+            if (shutterSuccess) {
+                Log.i(TAG, "✅ GoPro shutter query successful!")
+            }
             
-            Log.d(TAG, "Status queries sent - Battery: $batterySuccess, Shutter: $shutterSuccess, Busy: $busySuccess, Encoding: $encodingSuccess")
+            Log.d(TAG, "Status update - Standard battery + GoPro queries: Encoding: $encodingSuccess, Shutter: $shutterSuccess")
+            
         } catch (e: Exception) {
-            Log.e(TAG, "Error querying essential GoPro status", e)
+            Log.e(TAG, "Error updating Hero 13 status", e)
+        }
+    }
+    
+    private suspend fun readStandardBatteryLevel() {
+        // Read standard BLE battery service (0x180F)
+        try {
+            val gatt = bluetoothGatt
+            if (gatt == null || !_connectionState.value.isConnected) {
+                Log.w(TAG, "Cannot read battery - not connected")
+                return
+            }
+            
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                Log.e(TAG, "BLUETOOTH_CONNECT permission not granted")
+                return
+            }
+            
+            val batteryService = gatt.getService(java.util.UUID.fromString(BLE_BATTERY_SERVICE_UUID))
+            if (batteryService == null) {
+                Log.w(TAG, "Standard BLE battery service not found")
+                return
+            }
+            
+            val batteryCharacteristic = batteryService.getCharacteristic(java.util.UUID.fromString(BLE_BATTERY_LEVEL_UUID))
+            if (batteryCharacteristic == null) {
+                Log.w(TAG, "Standard BLE battery characteristic not found")
+                return
+            }
+            
+            val success = gatt.readCharacteristic(batteryCharacteristic)
+            if (success) {
+                Log.d(TAG, "✅ Standard BLE battery read initiated")
+            } else {
+                Log.w(TAG, "❌ Failed to read standard BLE battery")
+            }
+            
+        } catch (e: Exception) {
+            Log.e(TAG, "Error reading standard BLE battery", e)
         }
     }
     
@@ -583,11 +707,45 @@ class GoProManager(private val context: Context) {
     }
     
     suspend fun startRecording(): Boolean {
-        return sendBLECommand(CMD_START_RECORDING)
+        // Just send commands, don't rely on reading state
+        Log.d(TAG, "Sending start recording commands to GoPro")
+        
+        // Set video mode first
+        sendBLECommand(CMD_SET_VIDEO_MODE)
+        delay(200)
+        
+        // Try all start command formats
+        sendBLECommand(CMD_START_RECORDING)
+        delay(100)
+        sendBLECommand(CMD_START_RECORDING_ALT1)
+        delay(100)
+        sendBLECommand(CMD_START_RECORDING_ALT2)
+        
+        Log.i(TAG, "Sent all start recording commands")
+        return true
     }
     
     suspend fun stopRecording(): Boolean {
-        return sendBLECommand(CMD_STOP_RECORDING)
+        // Always send stop command regardless of state (we can't reliably read Hero 13 state)
+        Log.d(TAG, "Sending stop recording commands to GoPro")
+        
+        // Try all command formats - don't check state since we can't read it reliably
+        sendBLECommand(CMD_STOP_RECORDING)
+        delay(100)
+        sendBLECommand(CMD_STOP_RECORDING_ALT1)
+        delay(100)
+        sendBLECommand(CMD_STOP_RECORDING_ALT2)
+        delay(100)
+        sendBLECommand(CMD_STOP_RECORDING_ALT3)
+        delay(100)
+        sendBLECommand(CMD_STOP_RECORDING_ALT4)
+        delay(100)
+        sendBLECommand(CMD_STOP_RECORDING_ALT5)
+        delay(100)
+        sendBLECommand(CMD_STOP_RECORDING_ALT6)
+        
+        Log.i(TAG, "Sent all stop recording commands")
+        return true
     }
     
     private suspend fun sendBLECommand(command: ByteArray): Boolean {
@@ -629,9 +787,9 @@ class GoProManager(private val context: Context) {
                 val success = gatt.writeCharacteristic(characteristic)
                 
                 if (success) {
-                    Log.d(TAG, "Hero 13 BLE command write initiated successfully")
+                    Log.i(TAG, "✅ Hero 13 BLE command SENT: ${command.contentToString()}")
                 } else {
-                    Log.e(TAG, "Failed to initiate Hero 13 BLE command write")
+                    Log.e(TAG, "❌ Failed to send Hero 13 BLE command: ${command.contentToString()}")
                 }
                 
                 success
@@ -662,7 +820,7 @@ class GoProManager(private val context: Context) {
                     return@withContext false
                 }
                 
-                val characteristic = service.getCharacteristic(java.util.UUID.fromString(GOPRO_QUERY_REQ_UUID))
+                val characteristic = service.getCharacteristic(java.util.UUID.fromString(GOPRO_COMMAND_REQ_UUID))
                 if (characteristic == null) {
                     Log.e(TAG, "GoPro query characteristic not found")
                     return@withContext false

@@ -69,8 +69,9 @@ TrailSync is an Android app that records comprehensive metadata (GPS, weather, d
 - Compatible GoPro camera
 
 ### Supported GoPro Models
-- GoPro Hero 9, 10, 11, 12 (Bluetooth LE enabled models)
-- Automatic device discovery and pairing
+- GoPro Hero 9, 10, 11, 12, 13 (Bluetooth LE enabled models)
+- Automatic device discovery and pairing via BLE only
+- **Note**: WiFi connectivity is NOT used to conserve battery power - all GoPro communication is via Bluetooth LE
 
 ### Data Collection
 - **Frequency**: 10Hz (10 samples per second)
