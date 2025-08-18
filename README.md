@@ -46,7 +46,7 @@ TrailSync is an Android app that records comprehensive metadata (GPS, weather, d
 
 ### Main Interface
 - **GPS & Sensor Data**: Real-time location, speed, altitude with accuracy indicators
-- **GoPro Status**: Connection state, battery level, recording status, current filename
+- **GoPro Status**: Compact two-line display with connection state, device name, and battery level
 - **Recording Controls**: Start/Stop/Pause with session management
 - **Weather Display**: Current temperature, wind conditions with direction
 
@@ -59,6 +59,19 @@ TrailSync is an Android app that records comprehensive metadata (GPS, weather, d
 - **Units Preference**: Imperial (mph, °F, feet) or Metric (km/h, °C, meters)
 - **Dark Mode**: OLED-optimized true black theme for battery savings
 
+## 🆕 Recent Updates
+
+### Hero 13 Black Compatibility (Latest)
+- **Full recording control** with specialized TLV command format
+- **Standard BLE battery monitoring** using Battery Service (0x180F)
+- **Optimized UI layout** with compact two-line GoPro status display
+- **Improved pause/resume** with proper state synchronization
+
+### Data Collection Optimizations
+- **Timing-optimized operations**: Data collection starts before video, stops after video
+- **Enhanced error handling**: Robust BLE communication with fallback mechanisms
+- **UI performance improvements**: Real-time frame count updates with SharedPreferences caching
+
 ## 🛠️ Technical Specifications
 
 ### Hardware Requirements
@@ -69,7 +82,11 @@ TrailSync is an Android app that records comprehensive metadata (GPS, weather, d
 - Compatible GoPro camera
 
 ### Supported GoPro Models
-- GoPro Hero 9, 10, 11, 12, 13 (Bluetooth LE enabled models)
+- **GoPro Hero 9, 10, 11, 12**: Full Open GoPro API support via Bluetooth LE
+- **GoPro Hero 13**: Partial support with specialized compatibility layer
+  - ✅ Recording control (start/stop) via TLV command format
+  - ✅ Battery level via standard BLE Battery Service (0x180F)  
+  - ⚠️ Limited status queries (Hero 13 not officially supported by Open GoPro API)
 - Automatic device discovery and pairing via BLE only
 - **Note**: WiFi connectivity is NOT used to conserve battery power - all GoPro communication is via Bluetooth LE
 

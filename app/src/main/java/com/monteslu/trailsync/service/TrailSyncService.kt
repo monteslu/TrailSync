@@ -223,12 +223,10 @@ class TrailSyncService : Service() {
                 }
                 goProManager.startScanning()
                 
-                // Start GoPro recording when connected (launch separately to avoid blocking)
+                // Start GoPro recording immediately (user initiated)
                 launch {
-                    goProManager.connectionState.collect { connectionState ->
-                        if (connectionState.isConnected && !connectionState.isRecording) {
-                            goProManager.startRecording()
-                        }
+                    if (goProManager.connectionState.value.isConnected) {
+                        goProManager.startRecording()
                     }
                 }
                 
@@ -359,12 +357,10 @@ class TrailSyncService : Service() {
                 // Start notification updates
                 startNotificationUpdates()
                 
-                // Start GoPro recording when connected (launch separately to avoid blocking)
+                // Start GoPro recording immediately (user initiated)
                 launch {
-                    goProManager.connectionState.collect { connectionState ->
-                        if (connectionState.isConnected && !connectionState.isRecording) {
-                            goProManager.startRecording()
-                        }
+                    if (goProManager.connectionState.value.isConnected) {
+                        goProManager.startRecording()
                     }
                 }
                 
@@ -398,12 +394,10 @@ class TrailSyncService : Service() {
                 // Start notification updates
                 startNotificationUpdates()
                 
-                // Start GoPro recording when connected (launch separately to avoid blocking)
+                // Start GoPro recording immediately (user initiated)
                 launch {
-                    goProManager.connectionState.collect { connectionState ->
-                        if (connectionState.isConnected && !connectionState.isRecording) {
-                            goProManager.startRecording()
-                        }
+                    if (goProManager.connectionState.value.isConnected) {
+                        goProManager.startRecording()
                     }
                 }
                 

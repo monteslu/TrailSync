@@ -746,7 +746,7 @@ fun RecordingControlsCard(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Recording • ${uiState.frameCount} frames",
+                            text = "Recording",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -788,7 +788,7 @@ fun RecordingControlsCard(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Paused • ${uiState.frameCount} frames",
+                            text = "Paused",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.secondary
                         )
@@ -916,7 +916,10 @@ fun SessionItem(
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)
                 ) {
-                    Text("Load", fontSize = 12.sp)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("📁", fontSize = 14.sp)
+                        Text("Load", fontSize = 10.sp)
+                    }
                 }
                 Button(
                     onClick = { onExportSession(session) },
@@ -930,7 +933,10 @@ fun SessionItem(
                             strokeWidth = 1.dp
                         )
                     } else {
-                        Text("Export", fontSize = 12.sp)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("📤", fontSize = 14.sp)
+                            Text("Export", fontSize = 10.sp)
+                        }
                     }
                 }
                 Button(
@@ -938,7 +944,10 @@ fun SessionItem(
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {
-                    Text("Del", fontSize = 12.sp)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("🗑️", fontSize = 14.sp)
+                        Text("Del", fontSize = 10.sp)
+                    }
                 }
             }
         }
