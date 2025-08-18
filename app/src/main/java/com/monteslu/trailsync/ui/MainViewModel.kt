@@ -46,9 +46,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Collect GoPro connection state
         viewModelScope.launch {
             goProManager.connectionState.collect { connectionState ->
+                val wasConnected = _uiState.value.goProConnectionState.isConnected
                 _uiState.value = _uiState.value.copy(
                     goProConnectionState = connectionState
                 )
+                
+                // Sync status immediately when connection is first established
+                if (!wasConnected && connectionState.isConnected) {
+                    android.util.Log.d("MainViewModel", "GoPro connected - syncing status")
+                    delay(1000) // Give BLE setup time to complete
+                    goProManager.forceSyncStatus()
+                }
             }
         }
         
@@ -130,6 +138,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startFrameCountUpdates()
         startServiceStatusPolling()
         
+        // Send start recording command to GoPro
+        viewModelScope.launch {
+            try {
+                val success = goProManager.startRecording()
+                android.util.Log.d("MainViewModel", "GoPro start recording: $success")
+            } catch (e: Exception) {
+                android.util.Log.e("MainViewModel", "Failed to start GoPro recording", e)
+            }
+        }
+        
         // Refresh sessions list to show new session (delayed to allow service to create it)
         viewModelScope.launch {
             android.util.Log.d("MainViewModel", "Waiting 1 second before refreshing sessions...")
@@ -150,6 +168,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         stopFrameCountUpdates()
         
+        // Send stop recording command to GoPro
+        viewModelScope.launch {
+            try {
+                val success = goProManager.stopRecording()
+                android.util.Log.d("MainViewModel", "GoPro stop recording: $success")
+            } catch (e: Exception) {
+                android.util.Log.e("MainViewModel", "Failed to stop GoPro recording", e)
+            }
+        }
+        
         // Refresh sessions to show updated completion status and frame count
         refreshSessionsAndFrameCounts()
     }
@@ -160,6 +188,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         stopFrameCountUpdates()
         
+        // Send stop recording command to GoPro (GoPro doesn't have pause, only stop)
+        viewModelScope.launch {
+            try {
+                val success = goProManager.stopRecording()
+                android.util.Log.d("MainViewModel", "GoPro pause (stop) recording: $success")
+            } catch (e: Exception) {
+                android.util.Log.e("MainViewModel", "Failed to pause (stop) GoPro recording", e)
+            }
+        }
+        
         // Refresh sessions to show pause status and current frame count
         refreshSessionsAndFrameCounts()
     }
@@ -169,6 +207,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isPaused = false
         )
         startFrameCountUpdates()
+        
+        // Send start recording command to GoPro (resume creates new video file)
+        viewModelScope.launch {
+            try {
+                val success = goProManager.startRecording()
+                android.util.Log.d("MainViewModel", "GoPro resume (start) recording: $success")
+            } catch (e: Exception) {
+                android.util.Log.e("MainViewModel", "Failed to resume (start) GoPro recording", e)
+            }
+        }
         
         // Refresh sessions to show resume status
         refreshSessionsAndFrameCounts()

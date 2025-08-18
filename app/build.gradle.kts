@@ -78,6 +78,9 @@ dependencies {
     // Permissions
     implementation("com.google.accompanist:accompanist-permissions:0.32.0")
     
+    // Fragment for ActivityResult APIs
+    implementation("androidx.fragment:fragment-ktx:1.6.2")
+    
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
     

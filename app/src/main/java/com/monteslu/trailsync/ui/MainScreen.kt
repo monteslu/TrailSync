@@ -485,23 +485,73 @@ fun GoProStatusCard(
             
             when {
                 uiState.goProConnectionState.isConnected -> {
-                    Row {
-                        Column(modifier = Modifier.weight(1f)) {
+                    Column {
+                        // Header row with device name
+                        Row {
                             Text("Connected", color = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(8.dp))
                             uiState.goProConnectionState.deviceName?.let { name ->
-                                Text(name, fontSize = 12.sp)
-                            }
-                            uiState.goProConnectionState.batteryLevel?.let { battery ->
-                                Text("Battery: $battery%", fontSize = 12.sp)
+                                Text(name, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
                             }
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                if (uiState.goProConnectionState.isRecording) "Recording" else "Standby",
-                                color = if (uiState.goProConnectionState.isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline
-                            )
-                            uiState.goProConnectionState.currentFilename?.let { filename ->
-                                Text("File: $filename", fontSize = 12.sp)
+                        
+                        Spacer(modifier = Modifier.height(4.dp))
+                        
+                        // Main status row
+                        Row {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    if (uiState.goProConnectionState.isRecording) "Recording" else "Standby",
+                                    color = if (uiState.goProConnectionState.isRecording) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline
+                                )
+                                uiState.goProConnectionState.batteryLevel?.let { battery ->
+                                    Text("$battery%", fontSize = 12.sp)
+                                }
+                            }
+                            
+                            Column(modifier = Modifier.weight(1f)) {
+                                // Recording duration or remaining time
+                                when {
+                                    uiState.goProConnectionState.isRecording && uiState.goProConnectionState.videoDurationSeconds != null -> {
+                                        val duration = uiState.goProConnectionState.videoDurationSeconds
+                                        val mins = duration / 60
+                                        val secs = duration % 60
+                                        Text("${mins}:${secs.toString().padStart(2, '0')}", fontSize = 12.sp)
+                                        
+                                        // Show estimated file size while recording
+                                        uiState.goProConnectionState.estimatedFileSizeMB?.let { sizeMB ->
+                                            if (sizeMB >= 1024) {
+                                                val sizeGB = sizeMB / 1024.0
+                                                Text("${String.format("%.1f", sizeGB)}GB", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                                            } else {
+                                                Text("${sizeMB}MB", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                                            }
+                                        }
+                                    }
+                                    uiState.goProConnectionState.remainingTimeSeconds != null -> {
+                                        val remaining = uiState.goProConnectionState.remainingTimeSeconds
+                                        val mins = remaining / 60
+                                        Text("${mins}m left", fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
+                                        
+                                        // SD card space when not recording
+                                        uiState.goProConnectionState.sdSpaceKB?.let { spaceKB ->
+                                            val spaceGB = spaceKB / 1024 / 1024
+                                            if (spaceGB < 1) {
+                                                Text("${spaceKB / 1024}MB", fontSize = 11.sp, 
+                                                     color = if (spaceKB < 1024 * 100) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline)
+                                            } else {
+                                                Text("${spaceGB}GB", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        
+                        // Warning indicators
+                        uiState.goProConnectionState.tooCold?.let { cold ->
+                            if (cold) {
+                                Text("⚠️ Too Cold", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                             }
                         }
                     }
@@ -589,23 +639,8 @@ fun SensorDataCard(uiState: MainUiState) {
                     // Force display the frame count regardless of session
                     Text("${uiState.frameCount}", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     
-                    // Show duration based on frame count
+                    // Show duration based on frame count  
                     Text(formatDuration(uiState.frameCount), fontSize = 11.sp, color = MaterialTheme.colorScheme.secondary)
-                    
-                    when {
-                        uiState.isRecording && uiState.isPaused -> {
-                            Text("paused", fontSize = 10.sp, color = MaterialTheme.colorScheme.tertiary)
-                        }
-                        uiState.isRecording -> {
-                            Text("recording", fontSize = 10.sp, color = MaterialTheme.colorScheme.error)
-                        }
-                        uiState.isLoadedSession -> {
-                            Text("loaded", fontSize = 10.sp, color = MaterialTheme.colorScheme.primary)
-                        }
-                        else -> {
-                            Text("ready", fontSize = 10.sp, color = MaterialTheme.colorScheme.outline)
-                        }
-                    }
                 }
             }
             

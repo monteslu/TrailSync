@@ -13,13 +13,10 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
-import android.net.wifi.WifiManager
 import android.util.Log
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import retrofit2.Retrofit
-import retrofit2.converter.gson.GsonConverterFactory
 import java.util.*
 
 class GoProManager(private val context: Context) {
@@ -30,13 +27,11 @@ class GoProManager(private val context: Context) {
         bluetoothManager.adapter
     }
     
-    private val wifiManager: WifiManager by lazy {
-        context.getSystemService(Context.WIFI_SERVICE) as WifiManager
-    }
-    
     private var bluetoothGatt: BluetoothGatt? = null
-    private var goProApi: GoProApi? = null
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    
+    // For sequential notification setup
+    private var pendingNotificationSetup = mutableListOf<() -> Unit>()
     
     private val _connectionState = MutableStateFlow(GoProConnectionState())
     val connectionState: StateFlow<GoProConnectionState> = _connectionState
@@ -44,10 +39,59 @@ class GoProManager(private val context: Context) {
     private var statusUpdateJob: Job? = null
     
     companion object {
-        private const val GOPRO_WIFI_SSID_PREFIX = "GP"
-        private const val GOPRO_DEFAULT_PASSWORD = "goprohero"
-        private const val GOPRO_API_BASE_URL = "http://10.5.5.9:8080/"
-        private const val STATUS_UPDATE_INTERVAL = 5000L // 5 seconds
+        private const val STATUS_UPDATE_INTERVAL = 500L // 0.5 seconds - real-time essential updates
+        private const val EXTENDED_STATUS_INTERVAL = 5000L // 5 seconds - extended status updates
+        
+        // GoPro BLE UUIDs for Hero 9+ (official Open GoPro API)
+        private const val GOPRO_SERVICE_UUID = "0000fea6-0000-1000-8000-00805f9b34fb"
+        private const val GOPRO_COMMAND_REQ_UUID = "b5f90072-aa8d-11e3-9046-0002a5d5c51b"  // GP-0072
+        private const val GOPRO_COMMAND_RSP_UUID = "b5f90073-aa8d-11e3-9046-0002a5d5c51b"  // GP-0073
+        private const val GOPRO_QUERY_REQ_UUID = "b5f90076-aa8d-11e3-9046-0002a5d5c51b"    // GP-0076
+        private const val GOPRO_QUERY_RSP_UUID = "b5f90077-aa8d-11e3-9046-0002a5d5c51b"    // GP-0077
+        
+        // GoPro Shutter Commands (Open GoPro BLE API - Hero 13 compatible TLV format)
+        private val CMD_START_RECORDING = byteArrayOf(0x01, 0x01, 0x01)  // Command ID 0x01, Length 1, Value 1 (Shutter On)
+        private val CMD_STOP_RECORDING = byteArrayOf(0x01, 0x01, 0x00)   // Command ID 0x01, Length 1, Value 0 (Shutter Off)
+        
+        // GoPro Status Query IDs (Open GoPro BLE API)
+        private const val STATUS_BATTERY_PERCENTAGE = 70  // Internal battery level as percentage
+        private const val STATUS_ENCODING = 10            // Is the system currently encoding?
+        private const val STATUS_BUSY = 8                 // Is the camera busy?
+        private const val STATUS_TURBO_TRANSFER = 27      // Turbo transfer mode
+        private const val STATUS_SHUTTER = 1              // Shutter status (might indicate recording)
+        private const val STATUS_VIDEO_DURATION = 13      // Video duration in seconds (while recording)
+        private const val STATUS_REMAINING_TIME = 35      // Remaining video recording time
+        private const val STATUS_SD_SPACE = 54            // Remaining SD card space in KB
+        private const val STATUS_TOO_COLD = 85            // Is camera too cold to record?
+        private const val STATUS_SYSTEM_READY = 82        // System ready to accept commands?
+        
+        // Hero 13 Status Query Commands (TLV format: Command ID 0x13, Length, Status IDs)
+        private val QUERY_BATTERY_ONLY = byteArrayOf(
+            0x13, 0x01, // Command ID 0x13 (status query), Length 1
+            STATUS_BATTERY_PERCENTAGE.toByte()     // Battery % (confirmed working)
+        )
+        
+        // Try different status IDs to find one that indicates recording
+        private val QUERY_SHUTTER_STATUS = byteArrayOf(
+            0x13, 0x01, // Command ID 0x13, Length 1
+            STATUS_SHUTTER.toByte()                // Shutter status (alternative)
+        )
+        
+        private val QUERY_BUSY_STATUS = byteArrayOf(
+            0x13, 0x01, // Command ID 0x13, Length 1
+            STATUS_BUSY.toByte()                   // Camera busy status (alternative)
+        )
+        
+        private val QUERY_ENCODING_STATUS = byteArrayOf(
+            0x13, 0x01, // Command ID 0x13, Length 1
+            STATUS_ENCODING.toByte()               // Encoding status (original)
+        )
+        
+        // Extended status - Hero 13 TLV format
+        private val QUERY_EXTENDED_STATUS = byteArrayOf(
+            0x13, 0x01, // Command ID 0x13, Length 1
+            STATUS_VIDEO_DURATION.toByte()         // Recording duration (test if this works)
+        )
     }
     
     fun startScanning() {
@@ -204,52 +248,290 @@ class GoProManager(private val context: Context) {
         
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
             if (status == BluetoothGatt.GATT_SUCCESS) {
-                Log.d(TAG, "Services discovered, attempting WiFi connection")
+                Log.d(TAG, "Services discovered, GoPro connected via BLE")
+                
+                // Log available services for debugging
+                gatt.services.forEach { service ->
+                    Log.d(TAG, "Available service: ${service.uuid}")
+                    service.characteristics.forEach { char ->
+                        Log.d(TAG, "  Characteristic: ${char.uuid} (properties: ${char.properties})")
+                    }
+                }
+                
+                // Enable notifications for command responses
+                enableNotifications(gatt)
+                
+                val currentTime = System.currentTimeMillis()
+                
+                _connectionState.value = _connectionState.value.copy(
+                    isConnected = true,
+                    isConnecting = false,
+                    deviceName = gatt.device.name ?: "Unknown GoPro",
+                    syncOffset = 0L, // BLE-only connection
+                    lastSyncTime = currentTime
+                )
+                
+                // Start status updates
+                startStatusUpdates()
+                
+                // Immediately query status on connection to sync initial state
                 scope.launch {
-                    connectToGoProWifi()
+                    delay(500) // Brief delay to ensure notifications are fully setup
+                    updateEssentialStatus()
+                    Log.d(TAG, "Initial status query sent on connection")
+                }
+                
+                Log.d(TAG, "GoPro BLE-only connection established successfully")
+            } else {
+                Log.e(TAG, "Service discovery failed with status: $status")
+                _connectionState.value = _connectionState.value.copy(
+                    isConnecting = false,
+                    errorMessage = "Failed to discover GoPro services"
+                )
+            }
+        }
+        
+        override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: android.bluetooth.BluetoothGattCharacteristic) {
+            when (characteristic.uuid.toString()) {
+                GOPRO_COMMAND_RSP_UUID -> {
+                    val response = characteristic.value
+                    Log.d(TAG, "GoPro command response: ${response.contentToString()}")
+                    // Parse response to determine if command was successful
+                    if (response.isNotEmpty() && response[0] == 0x02.toByte()) {
+                        Log.d(TAG, "GoPro command executed successfully")
+                    } else {
+                        Log.w(TAG, "GoPro command may have failed: ${response.contentToString()}")
+                    }
+                }
+                GOPRO_QUERY_RSP_UUID -> {
+                    val response = characteristic.value
+                    Log.d(TAG, "GoPro query response: ${response.contentToString()}")
+                    parseStatusResponse(response)
+                }
+            }
+        }
+        
+        override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: android.bluetooth.BluetoothGattDescriptor, status: Int) {
+            Log.d(TAG, "Descriptor write completed for ${descriptor.uuid}, status: $status")
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                // Process next pending notification setup
+                if (pendingNotificationSetup.isNotEmpty()) {
+                    val nextSetup = pendingNotificationSetup.removeAt(0)
+                    nextSetup.invoke()
                 }
             }
         }
     }
     
-    private suspend fun connectToGoProWifi() {
-        withContext(Dispatchers.Main) {
-            try {
-                // Setup Retrofit for GoPro API communication
-                val retrofit = Retrofit.Builder()
-                    .baseUrl(GOPRO_API_BASE_URL)
-                    .addConverterFactory(GsonConverterFactory.create())
-                    .build()
-                
-                goProApi = retrofit.create(GoProApi::class.java)
-                
-                // Test connection and sync time
-                val stateResponse = goProApi?.getCameraState()
-                if (stateResponse?.isSuccessful == true) {
-                    val currentTime = System.currentTimeMillis()
-                    val goProBootTime = stateResponse.body()?.status?.`70`?.toLong() ?: 0
-                    val syncOffset = currentTime - goProBootTime
-                    
-                    _connectionState.value = _connectionState.value.copy(
-                        isConnected = true,
-                        syncOffset = syncOffset,
-                        lastSyncTime = currentTime
-                    )
-                    
-                    startStatusUpdates()
-                    Log.d(TAG, "Connected to GoPro API, sync offset: $syncOffset ms")
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to connect to GoPro WiFi", e)
+    private fun parseStatusResponse(response: ByteArray) {
+        try {
+            if (response.size < 3) {
+                Log.w(TAG, "Status response too short: ${response.contentToString()}")
+                return
             }
+            
+            Log.d(TAG, "Parsing query response: ${response.contentToString()}")
+            
+            // Handle multi-packet responses by checking if this looks like a continuation packet
+            val firstByte = response[0].toInt()
+            if (firstByte < 0 || firstByte > 50) {
+                Log.d(TAG, "Skipping continuation packet: ${response.contentToString()}")
+                return
+            }
+            
+            // Parse GoPro status response: [response_id][sub_id][status][id][length][value]...
+            // Based on observed format: [8, 19, 0, 10, 1, 1, 70, 1, 46]
+            val responseId = response[0].toInt() and 0xFF
+            val subId = response[1].toInt() and 0xFF
+            val status = response[2].toInt() and 0xFF
+            
+            if (status == 0x00) { // Success status
+                var index = 3
+                var batteryLevel: Int? = null
+                var isRecording: Boolean? = null
+                var videoDuration: Int? = null
+                var remainingTime: Int? = null
+                var sdSpaceKB: Int? = null
+                var tooCold: Boolean? = null
+                var systemReady: Boolean? = null
+                
+                while (index < response.size - 2) {
+                    val statusId = response[index].toInt() and 0xFF
+                    val length = response[index + 1].toInt() and 0xFF
+                    
+                    if (index + 2 + length > response.size) break
+                    
+                    when (statusId) {
+                        STATUS_BATTERY_PERCENTAGE -> {
+                            if (length == 1) {
+                                batteryLevel = response[index + 2].toInt() and 0xFF
+                                Log.d(TAG, "Battery level: $batteryLevel%")
+                            }
+                        }
+                        STATUS_ENCODING -> {
+                            if (length == 1) {
+                                isRecording = response[index + 2].toInt() == 1
+                                Log.d(TAG, "Encoding status: $isRecording")
+                            }
+                        }
+                        STATUS_SHUTTER -> {
+                            if (length == 1) {
+                                val shutterValue = response[index + 2].toInt() and 0xFF
+                                isRecording = shutterValue == 1
+                                Log.d(TAG, "Shutter status: $shutterValue (recording: $isRecording)")
+                            }
+                        }
+                        STATUS_BUSY -> {
+                            if (length == 1) {
+                                val busyValue = response[index + 2].toInt() and 0xFF
+                                isRecording = busyValue == 1
+                                Log.d(TAG, "Busy status: $busyValue (recording: $isRecording)")
+                            }
+                        }
+                        STATUS_VIDEO_DURATION -> {
+                            if (length == 4) {
+                                videoDuration = ((response[index + 2].toInt() and 0xFF) shl 24) or
+                                             ((response[index + 3].toInt() and 0xFF) shl 16) or
+                                             ((response[index + 4].toInt() and 0xFF) shl 8) or
+                                             (response[index + 5].toInt() and 0xFF)
+                                Log.d(TAG, "Video duration: ${videoDuration}s")
+                            }
+                        }
+                        STATUS_REMAINING_TIME -> {
+                            if (length == 4) {
+                                remainingTime = ((response[index + 2].toInt() and 0xFF) shl 24) or
+                                              ((response[index + 3].toInt() and 0xFF) shl 16) or
+                                              ((response[index + 4].toInt() and 0xFF) shl 8) or
+                                              (response[index + 5].toInt() and 0xFF)
+                                Log.d(TAG, "Remaining time: ${remainingTime}s")
+                            }
+                        }
+                        STATUS_SD_SPACE -> {
+                            if (length == 4) {
+                                sdSpaceKB = ((response[index + 2].toInt() and 0xFF) shl 24) or
+                                          ((response[index + 3].toInt() and 0xFF) shl 16) or
+                                          ((response[index + 4].toInt() and 0xFF) shl 8) or
+                                          (response[index + 5].toInt() and 0xFF)
+                                Log.d(TAG, "SD space: ${sdSpaceKB}KB")
+                            }
+                        }
+                        STATUS_TOO_COLD -> {
+                            if (length == 1) {
+                                tooCold = response[index + 2].toInt() == 1
+                                Log.d(TAG, "Too cold: $tooCold")
+                            }
+                        }
+                        STATUS_SYSTEM_READY -> {
+                            if (length == 1) {
+                                systemReady = response[index + 2].toInt() == 1
+                                Log.d(TAG, "System ready: $systemReady")
+                            }
+                        }
+                    }
+                    
+                    index += 2 + length
+                }
+                
+                // Calculate estimated file size (GoPro typical bitrate: ~60 Mbps for 4K, ~35 Mbps for 1080p)
+                // Using conservative estimate of 50 Mbps average
+                val estimatedFileSizeMB = if (videoDuration != null && videoDuration > 0) {
+                    (videoDuration * 50 * 1024 * 1024 / 8) / (1024 * 1024) // Convert bits to MB
+                } else null
+                
+                // Update connection state with new values
+                val currentState = _connectionState.value
+                _connectionState.value = currentState.copy(
+                    batteryLevel = batteryLevel,
+                    isRecording = isRecording ?: currentState.isRecording,
+                    videoDurationSeconds = videoDuration,
+                    remainingTimeSeconds = remainingTime,
+                    sdSpaceKB = sdSpaceKB,
+                    tooCold = tooCold,
+                    systemReady = systemReady,
+                    estimatedFileSizeMB = estimatedFileSizeMB
+                )
+                
+                Log.d(TAG, "Updated GoPro status - Battery: $batteryLevel%, Recording: $isRecording, Duration: ${videoDuration}s, Remaining: ${remainingTime}s, SD: ${sdSpaceKB}KB")
+            } else {
+                Log.w(TAG, "Query response status error: responseId=$responseId, subId=$subId, status=$status")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to parse status response", e)
+        }
+    }
+    
+    private fun enableNotifications(gatt: BluetoothGatt) {
+        try {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                Log.e(TAG, "BLUETOOTH_CONNECT permission not granted for notifications")
+                return
+            }
+            
+            val service = gatt.getService(java.util.UUID.fromString(GOPRO_SERVICE_UUID))
+            if (service == null) {
+                Log.e(TAG, "GoPro service not found for notifications")
+                return
+            }
+            
+            // Clear any pending setup
+            pendingNotificationSetup.clear()
+            
+            // Setup command response notifications
+            val responseCharacteristic = service.getCharacteristic(java.util.UUID.fromString(GOPRO_COMMAND_RSP_UUID))
+            if (responseCharacteristic != null) {
+                val success = gatt.setCharacteristicNotification(responseCharacteristic, true)
+                Log.d(TAG, "Command response notifications enabled: $success")
+                
+                val descriptor = responseCharacteristic.getDescriptor(java.util.UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"))
+                if (descriptor != null) {
+                    // Add query notification setup to pending list
+                    val queryCharacteristic = service.getCharacteristic(java.util.UUID.fromString(GOPRO_QUERY_RSP_UUID))
+                    if (queryCharacteristic != null) {
+                        pendingNotificationSetup.add {
+                            val querySuccess = gatt.setCharacteristicNotification(queryCharacteristic, true)
+                            Log.d(TAG, "Query response notifications enabled: $querySuccess")
+                            
+                            val queryDescriptor = queryCharacteristic.getDescriptor(java.util.UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"))
+                            if (queryDescriptor != null) {
+                                queryDescriptor.value = android.bluetooth.BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                                val queryDescriptorWriteSuccess = gatt.writeDescriptor(queryDescriptor)
+                                Log.d(TAG, "Query response notification descriptor write initiated: $queryDescriptorWriteSuccess")
+                            } else {
+                                Log.e(TAG, "Query response descriptor not found")
+                            }
+                        }
+                    }
+                    
+                    // Start the sequence by writing the first descriptor
+                    descriptor.value = android.bluetooth.BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    val descriptorWriteSuccess = gatt.writeDescriptor(descriptor)
+                    Log.d(TAG, "Command response notification descriptor write initiated: $descriptorWriteSuccess")
+                } else {
+                    Log.e(TAG, "Command response descriptor not found")
+                }
+            } else {
+                Log.e(TAG, "Command response characteristic not found")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to enable notifications", e)
         }
     }
     
     private fun startStatusUpdates() {
         statusUpdateJob = scope.launch {
+            var extendedUpdateCounter = 0
             while (isActive && _connectionState.value.isConnected) {
                 try {
-                    updateGoProStatus()
+                    // Essential status every 0.5 seconds (battery, recording, duration)
+                    updateEssentialStatus()
+                    
+                    // Extended status every 5 seconds (SD space, temperature, etc.)
+                    extendedUpdateCounter++
+                    if (extendedUpdateCounter >= (EXTENDED_STATUS_INTERVAL / STATUS_UPDATE_INTERVAL)) {
+                        updateExtendedStatus()
+                        extendedUpdateCounter = 0
+                    }
+                    
                     delay(STATUS_UPDATE_INTERVAL)
                 } catch (e: Exception) {
                     Log.e(TAG, "Error updating GoPro status", e)
@@ -263,52 +545,144 @@ class GoProManager(private val context: Context) {
         statusUpdateJob?.cancel()
     }
     
-    private suspend fun updateGoProStatus() {
+    private suspend fun updateEssentialStatus() {
+        // Query battery and recording status separately to debug issues
         try {
-            val stateResponse = goProApi?.getCameraState()
-            if (stateResponse?.isSuccessful == true) {
-                val status = stateResponse.body()?.status
-                val batteryLevel = status?.`2`
-                val recordingState = status?.`8` == 1
-                
-                // Get current filename if recording
-                var currentFilename: String? = null
-                if (recordingState) {
-                    val mediaResponse = goProApi?.getMediaList()
-                    if (mediaResponse?.isSuccessful == true) {
-                        currentFilename = mediaResponse.body()?.media
-                            ?.lastOrNull()?.fs?.lastOrNull()?.n
-                    }
-                }
-                
-                _connectionState.value = _connectionState.value.copy(
-                    batteryLevel = batteryLevel,
-                    isRecording = recordingState,
-                    currentFilename = currentFilename
-                )
+            // Query battery status first
+            val batterySuccess = sendBLEQuery(QUERY_BATTERY_ONLY)
+            if (!batterySuccess) {
+                Log.w(TAG, "Failed to send battery status query")
+            }
+            
+            // Wait a bit between queries
+            delay(100)
+            
+            // Try different recording status queries to find which works
+            val shutterSuccess = sendBLEQuery(QUERY_SHUTTER_STATUS)
+            delay(50)
+            val busySuccess = sendBLEQuery(QUERY_BUSY_STATUS)
+            delay(50)
+            val encodingSuccess = sendBLEQuery(QUERY_ENCODING_STATUS)
+            
+            Log.d(TAG, "Status queries sent - Battery: $batterySuccess, Shutter: $shutterSuccess, Busy: $busySuccess, Encoding: $encodingSuccess")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error querying essential GoPro status", e)
+        }
+    }
+    
+    private suspend fun updateExtendedStatus() {
+        // Query extended GoPro status via BLE (slower updates)
+        try {
+            val success = sendBLEQuery(QUERY_EXTENDED_STATUS)
+            if (!success) {
+                Log.w(TAG, "Failed to send extended status query")
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to update GoPro status", e)
+            Log.e(TAG, "Error querying extended GoPro status", e)
         }
     }
     
     suspend fun startRecording(): Boolean {
-        return try {
-            val response = goProApi?.startRecording()
-            response?.isSuccessful == true
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to start recording", e)
-            false
-        }
+        return sendBLECommand(CMD_START_RECORDING)
     }
     
     suspend fun stopRecording(): Boolean {
-        return try {
-            val response = goProApi?.stopRecording()
-            response?.isSuccessful == true
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to stop recording", e)
-            false
+        return sendBLECommand(CMD_STOP_RECORDING)
+    }
+    
+    private suspend fun sendBLECommand(command: ByteArray): Boolean {
+        return withContext(Dispatchers.IO) {
+            try {
+                val gatt = bluetoothGatt
+                if (gatt == null || !_connectionState.value.isConnected) {
+                    Log.e(TAG, "GoPro not connected via BLE")
+                    return@withContext false
+                }
+                
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                    Log.e(TAG, "BLUETOOTH_CONNECT permission not granted")
+                    return@withContext false
+                }
+                
+                val service = gatt.getService(java.util.UUID.fromString(GOPRO_SERVICE_UUID))
+                if (service == null) {
+                    Log.e(TAG, "GoPro service (${GOPRO_SERVICE_UUID}) not found")
+                    // List all available services for debugging
+                    gatt.services.forEach { availableService ->
+                        Log.d(TAG, "Available service: ${availableService.uuid}")
+                    }
+                    return@withContext false
+                }
+                
+                val characteristic = service.getCharacteristic(java.util.UUID.fromString(GOPRO_COMMAND_REQ_UUID))
+                if (characteristic == null) {
+                    Log.e(TAG, "GoPro command characteristic (${GOPRO_COMMAND_REQ_UUID}) not found")
+                    // List all characteristics in the service
+                    service.characteristics.forEach { char ->
+                        Log.d(TAG, "Available characteristic in service: ${char.uuid}")
+                    }
+                    return@withContext false
+                }
+                
+                Log.d(TAG, "Sending Hero 13 BLE command: ${command.contentToString()}")
+                characteristic.value = command
+                val success = gatt.writeCharacteristic(characteristic)
+                
+                if (success) {
+                    Log.d(TAG, "Hero 13 BLE command write initiated successfully")
+                } else {
+                    Log.e(TAG, "Failed to initiate Hero 13 BLE command write")
+                }
+                
+                success
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to send BLE command: ${e.message}", e)
+                false
+            }
+        }
+    }
+    
+    private suspend fun sendBLEQuery(query: ByteArray): Boolean {
+        return withContext(Dispatchers.IO) {
+            try {
+                val gatt = bluetoothGatt
+                if (gatt == null || !_connectionState.value.isConnected) {
+                    Log.e(TAG, "GoPro not connected via BLE")
+                    return@withContext false
+                }
+                
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                    Log.e(TAG, "BLUETOOTH_CONNECT permission not granted")
+                    return@withContext false
+                }
+                
+                val service = gatt.getService(java.util.UUID.fromString(GOPRO_SERVICE_UUID))
+                if (service == null) {
+                    Log.e(TAG, "GoPro service not found for query")
+                    return@withContext false
+                }
+                
+                val characteristic = service.getCharacteristic(java.util.UUID.fromString(GOPRO_QUERY_REQ_UUID))
+                if (characteristic == null) {
+                    Log.e(TAG, "GoPro query characteristic not found")
+                    return@withContext false
+                }
+                
+                Log.d(TAG, "Sending BLE query: ${query.contentToString()}")
+                characteristic.value = query
+                val success = gatt.writeCharacteristic(characteristic)
+                
+                if (success) {
+                    Log.d(TAG, "BLE query write initiated successfully")
+                } else {
+                    Log.e(TAG, "Failed to initiate BLE query write")
+                }
+                
+                success
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to send BLE query: ${e.message}", e)
+                false
+            }
         }
     }
     
@@ -322,5 +696,14 @@ class GoProManager(private val context: Context) {
     
     fun getCurrentSyncOffset(): Long? {
         return _connectionState.value.syncOffset
+    }
+    
+    fun forceSyncStatus() {
+        if (_connectionState.value.isConnected) {
+            scope.launch {
+                Log.d(TAG, "Manual status sync requested")
+                updateEssentialStatus()
+            }
+        }
     }
 }

@@ -61,5 +61,12 @@ data class GoProConnectionState(
     val syncOffset: Long? = null,
     val lastSyncTime: Long? = null,
     val deviceName: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    // Additional BLE status fields
+    val videoDurationSeconds: Int? = null,    // Current recording duration
+    val remainingTimeSeconds: Int? = null,    // Time left on SD card
+    val sdSpaceKB: Int? = null,              // SD card space remaining
+    val tooCold: Boolean? = null,            // Temperature warning
+    val systemReady: Boolean? = null,        // System ready status
+    val estimatedFileSizeMB: Int? = null     // Estimated current file size (calculated)
 )
