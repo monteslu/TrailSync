@@ -15,7 +15,6 @@ import androidx.core.app.NotificationCompat
 import com.monteslu.trailsync.MainActivity
 import com.monteslu.trailsync.R
 import com.monteslu.trailsync.data.MetadataEntry
-import com.monteslu.trailsync.gopro.GoProManager
 import com.monteslu.trailsync.location.TrailSyncLocationManager
 import com.monteslu.trailsync.repository.TrailSyncRepository
 import com.monteslu.trailsync.sensors.LocationData
@@ -30,7 +29,6 @@ class TrailSyncService : Service() {
     private val TAG = "TrailSyncService"
     
     private lateinit var repository: TrailSyncRepository
-    private lateinit var goProManager: GoProManager
     private lateinit var sensorManager: TrailSyncSensorManager
     private lateinit var weatherManager: WeatherManager
     private lateinit var locationManager: TrailSyncLocationManager
@@ -49,7 +47,7 @@ class TrailSyncService : Service() {
     companion object {
         private const val NOTIFICATION_ID = 1001
         private const val CHANNEL_ID = "trailsync_channel"
-        private const val METADATA_COLLECTION_INTERVAL = 100L // 100ms = 10Hz
+        private const val METADATA_COLLECTION_INTERVAL = 500L // 500ms = 2Hz
         
         const val ACTION_CREATE_SESSION = "CREATE_SESSION"
         const val ACTION_START_RECORDING = "START_RECORDING"
@@ -73,7 +71,6 @@ class TrailSyncService : Service() {
         Log.d(TAG, "TrailSync service created")
         
         repository = TrailSyncRepository(this)
-        goProManager = GoProManager(this)
         sensorManager = TrailSyncSensorManager(this)
         weatherManager = WeatherManager()
         locationManager = TrailSyncLocationManager()
@@ -221,14 +218,6 @@ class TrailSyncService : Service() {
                 withContext(Dispatchers.Main) {
                     sensorManager.startSensorCollection()
                 }
-                goProManager.startScanning()
-                
-                // Start GoPro recording immediately (user initiated)
-                launch {
-                    if (goProManager.connectionState.value.isConnected) {
-                        goProManager.startRecording()
-                    }
-                }
                 
                 // Start metadata collection
                 startMetadataCollection()
@@ -276,11 +265,10 @@ class TrailSyncService : Service() {
                     
                     Log.d(TAG, "Loaded existing session: $sessionId with name: $sessionName, frames: $frameCount")
                     
-                    // Start sensor collection and GoPro scanning but don't start recording yet
+                    // Start sensor collection but don't start recording yet
                     withContext(Dispatchers.Main) {
                         sensorManager.startSensorCollection()
                     }
-                    goProManager.startScanning()
                     
                 } else {
                     Log.e(TAG, "Session not found: $sessionId")
@@ -317,11 +305,10 @@ class TrailSyncService : Service() {
                 frameCount = 0
                 saveCurrentFrameCount(frameCount)
                 
-                // Start sensor collection and GoPro scanning but don't start recording yet
+                // Start sensor collection but don't start recording yet
                 withContext(Dispatchers.Main) {
                     sensorManager.startSensorCollection()
                 }
-                goProManager.startScanning()
                 
                 // Update notification
                 updateNotification("Session ready: $sessionName")
@@ -357,12 +344,6 @@ class TrailSyncService : Service() {
                 // Start notification updates
                 startNotificationUpdates()
                 
-                // Start GoPro recording immediately (user initiated)
-                launch {
-                    if (goProManager.connectionState.value.isConnected) {
-                        goProManager.startRecording()
-                    }
-                }
                 
             } catch (e: Exception) {
                 Log.e(TAG, "Error starting current session recording", e)
@@ -394,12 +375,6 @@ class TrailSyncService : Service() {
                 // Start notification updates
                 startNotificationUpdates()
                 
-                // Start GoPro recording immediately (user initiated)
-                launch {
-                    if (goProManager.connectionState.value.isConnected) {
-                        goProManager.startRecording()
-                    }
-                }
                 
                 // Update notification
                 sessionName = repository.getSession(currentSessionId!!)?.sessionName ?: "Loaded Session"
@@ -423,10 +398,6 @@ class TrailSyncService : Service() {
                     repository.stopSession(sessionId)
                 }
                 
-                // Stop GoPro recording
-                if (goProManager.connectionState.value.isConnected) {
-                    goProManager.stopRecording()
-                }
                 
                 // Stop data collection and wait for any pending inserts
                 sensorManager.stopSensorCollection()
@@ -481,10 +452,6 @@ class TrailSyncService : Service() {
                     repository.stopSession(sessionId)
                 }
                 
-                // Stop GoPro recording
-                if (goProManager.connectionState.value.isConnected) {
-                    goProManager.stopRecording()
-                }
                 
                 // Stop data collection and wait for any pending inserts
                 sensorManager.stopSensorCollection()
@@ -560,11 +527,10 @@ class TrailSyncService : Service() {
                 try {
                     // Get current data from all sources
                     val locationData = sensorManager.locationData.value
-                    val goProData = goProManager.connectionState.value
                     val weatherData = weatherManager.weatherData.value
                     val addressData = locationManager.locationData.value
                     
-                    val data = MetadataCollectionData(locationData, goProData, weatherData, addressData)
+                    val data = MetadataCollectionData(locationData, weatherData, addressData)
                     collectMetadataEntry(data)
                     
                     // Update weather and location data periodically
@@ -589,9 +555,7 @@ class TrailSyncService : Service() {
                 val currentTime = System.currentTimeMillis()
                 val deviceInfo = getDeviceInfo()
                 
-                // Apply GoPro time synchronization
-                val syncOffset = goProManager.getCurrentSyncOffset() ?: 0L
-                val synchronizedTime = currentTime + syncOffset
+                val synchronizedTime = currentTime
                 
                 val dateFormat = SimpleDateFormat("yyyy:MM:dd HH:mm:ss.SSS'Z'", Locale.US)
                 dateFormat.timeZone = TimeZone.getTimeZone("UTC")
@@ -639,19 +603,13 @@ class TrailSyncService : Service() {
                     locationFetchedAt = data.address.fetchedAt,
                     locationUpdateReason = data.address.updateReason,
                     
-                    // GoPro data
-                    goProFilename = null,  // Can't read filename from Hero 13
-                    goProSyncOffset = syncOffset,
-                    goProBattery = data.goPro.batteryLevel,
-                    goProRecording = null,  // Can't reliably read recording state from Hero 13
-                    goProTimestamp = currentTime
                 )
                 
                 repository.insertMetadata(entry)
                 frameCount++
                 
-                // Save frame count to SharedPreferences for UI (every 10 frames to reduce I/O)
-                if (frameCount % 10 == 0) {
+                // Save frame count to SharedPreferences for UI (every 2 frames to reduce I/O)
+                if (frameCount % 2 == 0) {
                     saveCurrentFrameCount(frameCount)
                     Log.d(TAG, "Collected frame $frameCount at ${System.currentTimeMillis()}")
                 }
@@ -797,7 +755,7 @@ class TrailSyncService : Service() {
     }
     
     private fun formatDuration(frames: Int): String {
-        val totalSeconds = frames / 10
+        val totalSeconds = frames / 2
         val hours = totalSeconds / 3600
         val minutes = (totalSeconds % 3600) / 60
         val seconds = totalSeconds % 60
@@ -826,7 +784,6 @@ class TrailSyncService : Service() {
         
         serviceScope.cancel()
         sensorManager.stopSensorCollection()
-        goProManager.disconnect()
         
         wakeLock?.let {
             if (it.isHeld) {
@@ -837,7 +794,6 @@ class TrailSyncService : Service() {
     
     private data class MetadataCollectionData(
         val location: LocationData,
-        val goPro: com.monteslu.trailsync.gopro.GoProConnectionState,
         val weather: com.monteslu.trailsync.weather.WeatherData,
         val address: com.monteslu.trailsync.location.LocationData
     )

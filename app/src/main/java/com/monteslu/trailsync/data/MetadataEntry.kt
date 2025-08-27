@@ -118,19 +118,4 @@ data class MetadataEntry(
     @SerializedName("XMP-tt:LocationUpdateReason")
     val locationUpdateReason: String?,
     
-    // GoPro Data
-    @SerializedName("XMP-tt:GoProFilename")
-    val goProFilename: String?,
-    
-    @SerializedName("XMP-tt:GoProSyncOffset")
-    val goProSyncOffset: Long?,
-    
-    @SerializedName("XMP-tt:GoProBattery")
-    val goProBattery: Int?,
-    
-    @SerializedName("XMP-tt:GoProRecording")
-    val goProRecording: Boolean?,
-    
-    @SerializedName("XMP-tt:GoProTimestamp")
-    val goProTimestamp: Long?
 )

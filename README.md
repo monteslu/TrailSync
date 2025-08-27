@@ -9,19 +9,19 @@
 [![Latest Release](https://img.shields.io/github/v/release/monteslu/TrailSync)](https://github.com/monteslu/TrailSync/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/monteslu/TrailSync/total)](https://github.com/monteslu/TrailSync/releases)
 
-**Synchronize GoPro video recordings with smartphone sensor metadata at 10Hz precision**
+**High-precision sensor metadata collection for video synchronization at 10Hz**
 
-TrailSync is an Android app that records comprehensive metadata (GPS, weather, device sensors) while your GoPro captures video, enabling precise video-to-data synchronization for outdoor activities, sports analysis, and adventure documentation.
+TrailSync is an Android app that records comprehensive metadata (GPS, weather, device sensors) while you capture video with any camera, enabling precise video-to-data synchronization for outdoor activities, sports analysis, and adventure documentation.
 
 ## 🚀 Features
 
 ### Core Functionality
-- **📹 GoPro Integration**: Automatic Bluetooth LE connection and synchronized recording control
 - **📍 High-Precision GPS**: 10Hz location tracking with accuracy indicators
 - **🌤️ Weather Data**: Real-time temperature, wind speed/direction from OpenWeatherMap
 - **🏠 Location Intelligence**: Reverse geocoding for roads, neighborhoods, cities
-- **⏱️ Time Synchronization**: Precise timestamp alignment between video and sensor data
+- **⏱️ Time Synchronization**: Precise timestamp alignment for any video recording
 - **📊 Session Management**: Create, load, pause/resume, and manage recording sessions
+- **📹 Universal Compatibility**: Works with any camera - GoPro, phone, DSLR, action cam
 
 ### User Interface
 - **📱 Material 3 Design**: Modern Android UI with OLED-optimized dark mode
@@ -45,10 +45,10 @@ TrailSync is an Android app that records comprehensive metadata (GPS, weather, d
 ## 📱 Screens
 
 ### Main Interface
-- **GPS & Sensor Data**: Real-time location, speed, altitude with accuracy indicators
-- **GoPro Status**: Compact two-line display with connection state, device name, and battery level
+- **GPS & Sensor Data**: Real-time location, speed, altitude with accuracy indicators  
 - **Recording Controls**: Start/Stop/Pause with session management
 - **Weather Display**: Current temperature, wind conditions with direction
+- **Frame Counter**: Live metadata collection count with duration calculation
 
 ### Session Management
 - **Recent Sessions**: List view with frame counts, timestamps, completion status
@@ -61,34 +61,32 @@ TrailSync is an Android app that records comprehensive metadata (GPS, weather, d
 
 ## 🆕 Recent Updates
 
-### Hero 13 Black Compatibility (Latest)
-- **Full recording control** with specialized TLV command format
-- **Standard BLE battery monitoring** using Battery Service (0x180F)
-- **Optimized UI layout** with compact two-line GoPro status display
-- **Improved pause/resume** with proper state synchronization
+### Universal Camera Support (Latest)
+- **Simplified workflow**: Manual camera control with automatic sensor data collection
+- **Universal compatibility**: Works with any camera, action cam, or recording device
+- **Optimized UI layout**: Clean, focused interface for sensor data monitoring
+- **Enhanced reliability**: Removed complex BLE integration for maximum stability
 
-### Data Collection Optimizations
-- **Timing-optimized operations**: Data collection starts before video, stops after video
-- **Enhanced error handling**: Robust BLE communication with fallback mechanisms
+### Data Collection Optimizations  
+- **High-precision timestamps**: Millisecond accuracy for perfect video synchronization
+- **Comprehensive sensor data**: GPS, weather, location, device orientation
 - **UI performance improvements**: Real-time frame count updates with SharedPreferences caching
 
 ## 🛠️ Technical Specifications
 
 ### Hardware Requirements
 - Android 8.0+ (API Level 26)
-- Bluetooth LE support
 - GPS/Location services
 - Internet connection (for weather/geocoding)
-- Compatible GoPro camera
+- Any camera or recording device
 
-### Supported GoPro Models
-- **GoPro Hero 9, 10, 11, 12**: Full Open GoPro API support via Bluetooth LE
-- **GoPro Hero 13**: Partial support with specialized compatibility layer
-  - ✅ Recording control (start/stop) via TLV command format
-  - ✅ Battery level via standard BLE Battery Service (0x180F)  
-  - ⚠️ Limited status queries (Hero 13 not officially supported by Open GoPro API)
-- Automatic device discovery and pairing via BLE only
-- **Note**: WiFi connectivity is NOT used to conserve battery power - all GoPro communication is via Bluetooth LE
+### Supported Recording Devices
+- **Universal Compatibility**: Works with any camera that records video
+- **GoPro Models**: All GoPro cameras (manual control)
+- **Smartphone Cameras**: Built-in camera apps
+- **Action Cameras**: Any brand with manual controls
+- **Professional Cameras**: DSLRs, mirrorless, camcorders
+- **Note**: No wireless connectivity required - pure sensor data collection approach
 
 ### Data Collection
 - **Frequency**: 10Hz (10 samples per second)
@@ -186,21 +184,20 @@ TrailSync is an Android app that records comprehensive metadata (GPS, weather, d
 New versions are automatically built and released when updates are pushed. Check the [Releases page](https://github.com/monteslu/TrailSync/releases) for the latest features and improvements.
 
 ### First Use
-1. **Grant Permissions**: Location, Bluetooth, Storage when prompted
-2. **Configure GoPro**: Enable Bluetooth LE in GoPro settings
-3. **Set Units**: Choose Imperial or Metric in Settings
-4. **Connect GoPro**: Tap "Connect" when GoPro is nearby
-5. **Start Recording**: Name your session and begin synchronized capture
+1. **Grant Permissions**: Location and Storage when prompted
+2. **Set Units**: Choose Imperial or Metric in Settings  
+3. **Start Recording**: Name your session and begin sensor data collection
+4. **Use Any Camera**: Start recording with your preferred camera device
 
 ### Typical Workflow
-1. **Power on GoPro** and ensure Bluetooth LE is enabled
-2. **Open TrailSync** and wait for GPS lock
-3. **Connect to GoPro** via Bluetooth (automatic scanning)
-4. **Start Recording** with auto-generated or custom session name
-5. **Monitor Progress** with real-time frame count and sensor data
-6. **Pause/Resume** as needed during activity
-7. **Stop Recording** when complete
-8. **Export Data** for analysis or backup
+1. **Open TrailSync** and wait for GPS lock
+2. **Start Recording** with auto-generated or custom session name
+3. **Start Camera** manually on your recording device
+4. **Monitor Progress** with real-time frame count and sensor data
+5. **Pause/Resume** as needed during activity
+6. **Stop Camera** manually when finished
+7. **Stop TrailSync Recording** to complete the session
+8. **Export Data** for analysis and video synchronization
 
 ## 🔧 Configuration
 
@@ -239,7 +236,6 @@ New versions are automatically built and released when updates are pushed. Check
 
 ### Permissions
 - **Location**: Required for GPS tracking
-- **Bluetooth**: Required for GoPro communication
 - **Storage**: Required for data export
 - **Internet**: Required for weather/address data
 
@@ -254,9 +250,9 @@ New versions are automatically built and released when updates are pushed. Check
 
 ### Key Components
 - **TrailSyncService**: Background recording service
-- **GoProManager**: Bluetooth LE communication
 - **SensorManager**: GPS and device sensor collection
 - **WeatherManager**: OpenWeatherMap API integration
+- **LocationManager**: Reverse geocoding for address data
 - **Repository**: Database abstraction layer
 
 ### Build Requirements
@@ -281,8 +277,8 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 - **OpenWeatherMap** for weather data API
 - **Nominatim** for reverse geocoding services
-- **GoPro** for Bluetooth LE protocol documentation
 - **Android Team** for excellent development tools
+- **Open Source Community** for inspiring this simplified approach
 
 ## 📞 Support
 

@@ -107,7 +107,7 @@ class DataExporter(private val context: Context) {
             val csvFile = File(exportDir, "${session.sessionName}_metadata.csv")
             FileWriter(csvFile).use { writer ->
                 // Write header
-                writer.append("Timestamp,Lat,Lon,Alt,GPS_Time,Temperature,Weather_Time,GoProFile,GoPro_Time,Speed,Accuracy\n")
+                writer.append("Timestamp,Lat,Lon,Alt,GPS_Time,Temperature,Weather_Time,Speed,Accuracy\n")
                 
                 // Write data rows
                 metadata.forEach { entry ->
@@ -118,8 +118,6 @@ class DataExporter(private val context: Context) {
                     writer.append("${entry.gpsTimestamp ?: ""},")
                     writer.append("${entry.weatherTemperature ?: ""},")
                     writer.append("${entry.weatherFetchedAt ?: ""},")
-                    writer.append("${entry.goProFilename ?: ""},")
-                    writer.append("${entry.goProTimestamp ?: ""},")
                     writer.append("${entry.speed ?: ""},")
                     writer.append("${entry.accuracy ?: ""}\n")
                 }

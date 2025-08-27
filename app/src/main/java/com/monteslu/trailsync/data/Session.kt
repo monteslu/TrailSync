@@ -21,7 +21,7 @@ data class Session(
     val goProFiles: String = "", // JSON array of filenames
     
     // Session metadata
-    val logFrequency: Int = 20, // Hz
+    val logFrequency: Int = 2, // Hz
     val deviceMake: String,
     val deviceModel: String,
     

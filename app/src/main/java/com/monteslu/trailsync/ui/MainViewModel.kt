@@ -5,8 +5,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.monteslu.trailsync.data.Session
 import com.monteslu.trailsync.data.MetadataEntry
-import com.monteslu.trailsync.gopro.GoProConnectionState
-import com.monteslu.trailsync.gopro.GoProManager
 import com.monteslu.trailsync.repository.TrailSyncRepository
 import com.monteslu.trailsync.sensors.LocationData
 import com.monteslu.trailsync.sensors.TrailSyncSensorManager
@@ -23,7 +21,6 @@ import java.io.ByteArrayOutputStream
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     
     private val repository = TrailSyncRepository(application)
-    private val goProManager = GoProManager(application)
     private val sensorManager = TrailSyncSensorManager(application)
     private val weatherManager = WeatherManager()
     private val locationManager = TrailSyncLocationManager()
@@ -42,23 +39,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         // Check if service is already recording when app starts
         checkServiceStatus()
-        
-        // Collect GoPro connection state
-        viewModelScope.launch {
-            goProManager.connectionState.collect { connectionState ->
-                val wasConnected = _uiState.value.goProConnectionState.isConnected
-                _uiState.value = _uiState.value.copy(
-                    goProConnectionState = connectionState
-                )
-                
-                // Sync status immediately when connection is first established
-                if (!wasConnected && connectionState.isConnected) {
-                    android.util.Log.d("MainViewModel", "GoPro connected - syncing status")
-                    delay(1000) // Give BLE setup time to complete
-                    goProManager.forceSyncStatus()
-                }
-            }
-        }
         
         // Collect location data
         viewModelScope.launch {
@@ -112,9 +92,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             hasPermissions = true
         )
         
-        // Start GoPro scanning
-        goProManager.startScanning()
-        
         // Start sensor collection for preview
         sensorManager.startSensorCollection()
     }
@@ -157,16 +134,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startFrameCountUpdates()
         startServiceStatusPolling()
         
-        // Send start recording command to GoPro
-        viewModelScope.launch {
-            try {
-                val success = goProManager.startRecording()
-                android.util.Log.d("MainViewModel", "GoPro start recording: $success")
-            } catch (e: Exception) {
-                android.util.Log.e("MainViewModel", "Failed to start GoPro recording", e)
-            }
-        }
-        
         // Refresh sessions list to show new session (delayed to allow service to create it)
         viewModelScope.launch {
             android.util.Log.d("MainViewModel", "Waiting 1 second before refreshing sessions...")
@@ -183,16 +150,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isPaused = true
         )
         stopFrameCountUpdates()
-        
-        // Send stop recording command to GoPro
-        viewModelScope.launch {
-            try {
-                val success = goProManager.stopRecording()
-                android.util.Log.d("MainViewModel", "GoPro stop recording: $success")
-            } catch (e: Exception) {
-                android.util.Log.e("MainViewModel", "Failed to stop GoPro recording", e)
-            }
-        }
         
         // Refresh sessions to show updated pause status and frame count
         refreshSessionsAndFrameCounts()
@@ -221,16 +178,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         stopFrameCountUpdates()
         
-        // Send stop recording command to GoPro (GoPro doesn't have pause, only stop)
-        viewModelScope.launch {
-            try {
-                val success = goProManager.stopRecording()
-                android.util.Log.d("MainViewModel", "GoPro pause (stop) recording: $success")
-            } catch (e: Exception) {
-                android.util.Log.e("MainViewModel", "Failed to pause (stop) GoPro recording", e)
-            }
-        }
-        
         // Refresh sessions to show pause status and current frame count
         refreshSessionsAndFrameCounts()
     }
@@ -241,16 +188,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isPaused = false
         )
         startFrameCountUpdates()
-        
-        // Send start recording command to GoPro (resume creates new video file)
-        viewModelScope.launch {
-            try {
-                val success = goProManager.startRecording()
-                android.util.Log.d("MainViewModel", "GoPro resume (start) recording: $success")
-            } catch (e: Exception) {
-                android.util.Log.e("MainViewModel", "Failed to resume (start) GoPro recording", e)
-            }
-        }
         
         // Refresh sessions to show resume status
         refreshSessionsAndFrameCounts()
@@ -301,13 +238,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     
-    fun connectToGoPro() {
-        goProManager.startScanning()
-    }
-    
-    fun disconnectFromGoPro() {
-        goProManager.disconnect()
-    }
     
     
     fun loadSession(session: Session) {
@@ -354,16 +284,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         startFrameCountUpdates()
         startServiceStatusPolling()
-        
-        // Send start recording command to GoPro
-        viewModelScope.launch {
-            try {
-                val success = goProManager.startRecording()
-                android.util.Log.d("MainViewModel", "GoPro start recording: $success")
-            } catch (e: Exception) {
-                android.util.Log.e("MainViewModel", "Failed to start GoPro recording", e)
-            }
-        }
     }
     
     fun updateSessionIdForRecording(sessionId: String) {
@@ -538,13 +458,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             json.append("        \"country\": \"${entry.locationCountry ?: ""}\",\n")
             json.append("        \"fetchedAt\": ${entry.locationFetchedAt ?: "null"},\n")
             json.append("        \"updateReason\": \"${entry.locationUpdateReason ?: ""}\"\n")
-            json.append("      },\n")
-            json.append("      \"goPro\": {\n")
-            json.append("        \"filename\": \"${entry.goProFilename ?: ""}\",\n")
-            json.append("        \"syncOffset\": ${entry.goProSyncOffset ?: "null"},\n")
-            json.append("        \"battery\": ${entry.goProBattery ?: "null"},\n")
-            json.append("        \"isRecording\": ${entry.goProRecording ?: "null"},\n")
-            json.append("        \"timestamp\": ${entry.goProTimestamp ?: "null"}\n")
             json.append("      }\n")
             json.append("    }")
             if (index < metadata.size - 1) json.append(",")
@@ -682,9 +595,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         stopFrameCountUpdates()
-        // Don't disconnect or stop sensors if service is still recording
+        // Don't stop sensors if service is still recording
         if (!_uiState.value.isRecording) {
-            goProManager.disconnect()
             sensorManager.stopSensorCollection()
         }
     }
@@ -699,7 +611,6 @@ data class MainUiState(
     val isLoadedSession: Boolean = false,
     val hasActiveSession: Boolean = false, // Session created but not necessarily recording
     val frameCount: Int = 0,
-    val goProConnectionState: GoProConnectionState = GoProConnectionState(),
     val locationData: LocationData = LocationData(),
     val weatherData: com.monteslu.trailsync.weather.WeatherData = com.monteslu.trailsync.weather.WeatherData(),
     val addressData: com.monteslu.trailsync.location.LocationData = com.monteslu.trailsync.location.LocationData(),

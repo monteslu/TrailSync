@@ -23,7 +23,7 @@ class WeatherManager {
     private var lastLongitude = 0.0
     
     companion object {
-        private const val WEATHER_UPDATE_INTERVAL = 300000L // 5 minutes
+        private const val WEATHER_UPDATE_INTERVAL = 120000L // 2 minutes
         private const val WEATHER_API_BASE_URL = "https://api.open-meteo.com/"
         private const val MIN_LOCATION_CHANGE = 0.01 // ~1km in degrees
     }

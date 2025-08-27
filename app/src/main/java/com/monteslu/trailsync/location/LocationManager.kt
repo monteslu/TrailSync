@@ -22,7 +22,7 @@ class TrailSyncLocationManager {
     private var lastLongitude = 0.0
     
     companion object {
-        private const val LOCATION_UPDATE_INTERVAL = 120000L // 2 minutes
+        private const val LOCATION_UPDATE_INTERVAL = 15000L // 15 seconds
         private const val MIN_DISTANCE_METERS = 250.0 // 250 meters
         private const val NOMINATIM_API_BASE_URL = "https://nominatim.openstreetmap.org/"
         private const val EARTH_RADIUS = 6371000.0 // Earth radius in meters

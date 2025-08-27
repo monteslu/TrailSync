@@ -179,9 +179,6 @@ fun MainScreen(
         }
         
         if (uiState.hasPermissions) {
-            // GoPro Connection Status
-            GoProStatusCard(uiState = uiState, onConnect = { viewModel.connectToGoPro() })
-            
             // Sensor Data Display - hide when sessions are shown
             if (!uiState.showSessions) {
                 SensorDataCard(uiState = uiState)
@@ -456,96 +453,6 @@ fun SessionsDrawerContent(
     }
 }
 
-@Composable
-fun GoProStatusCard(
-    uiState: MainUiState,
-    onConnect: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-            when {
-                uiState.goProConnectionState.isConnected -> {
-                    Column {
-                        // Header: GoPro Status <status>
-                        Text(
-                            "GoPro Connected",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        
-                        Spacer(modifier = Modifier.height(4.dp))
-                        
-                        // Second line: Connected <device name> <battery %>
-                        Row {
-                            Text("Connected", color = MaterialTheme.colorScheme.primary)
-                            uiState.goProConnectionState.deviceName?.let { name ->
-                                Text(" $name")
-                            }
-                            uiState.goProConnectionState.batteryLevel?.let { battery ->
-                                Text(" $battery%")
-                            }
-                        }
-                    }
-                }
-                uiState.goProConnectionState.isConnecting -> {
-                    Row {
-                        Text(
-                            "GoPro Status: Connecting...",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                    }
-                }
-                uiState.goProConnectionState.isScanning -> {
-                    Row {
-                        Text(
-                            "GoPro Status: Scanning...",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                    }
-                }
-                else -> {
-                    Row {
-                        Text(
-                            "GoPro Status: Not Connected",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.weight(1f))
-                        Button(onClick = onConnect) {
-                            Text("Connect")
-                        }
-                    }
-                }
-            }
-            
-            // Warning indicators (only when connected)
-            if (uiState.goProConnectionState.isConnected) {
-                uiState.goProConnectionState.tooCold?.let { cold ->
-                    if (cold) {
-                        Text("⚠️ Too Cold", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun SensorDataCard(uiState: MainUiState) {
@@ -994,8 +901,8 @@ private fun getWindDirection(degrees: Int): String {
 }
 
 private fun formatDuration(frameCount: Int): String {
-    // Calculate duration from frame count at 10Hz (10 frames per second)
-    val totalSeconds = frameCount / 10
+    // Calculate duration from frame count at 2Hz (2 frames per second)
+    val totalSeconds = frameCount / 2
     val hours = totalSeconds / 3600
     val minutes = (totalSeconds % 3600) / 60
     val seconds = totalSeconds % 60

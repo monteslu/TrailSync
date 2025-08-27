@@ -17,7 +17,7 @@ class TrailSyncSensorManager(private val context: Context) : LocationListener {
     val locationData: StateFlow<LocationData> = _locationData
     
     companion object {
-        private const val LOCATION_UPDATE_INTERVAL = 200L // 200ms = 5Hz
+        private const val LOCATION_UPDATE_INTERVAL = 1000L // 1000ms = 1Hz
         private const val LOCATION_MIN_DISTANCE = 0f // meters
     }
     
